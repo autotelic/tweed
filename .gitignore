@@ -5,3 +5,7 @@ node_modules/
 
 # Local state: feed, config, generation logs
 .tweed/
+
+# Python writer runtime
+.venv/
+__pycache__/

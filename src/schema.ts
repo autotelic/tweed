@@ -40,6 +40,8 @@ export const Metrics = Schema.Struct({
   tokens: Schema.optional(Schema.Finite),
   cost: Schema.optional(Schema.Finite),
   tool: Schema.optional(Schema.String),
+  messages: Schema.optional(Schema.Finite),
+  tools: Schema.optional(Schema.Finite),
 })
 export type Metrics = typeof Metrics.Type
 
@@ -102,6 +104,7 @@ export interface SessionSnapshot {
   lastText: string
   lastTool?: string
   messageCount?: number
+  toolCount?: number
   tokens?: number
   cost?: number
 }

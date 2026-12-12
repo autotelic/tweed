@@ -56,9 +56,12 @@ export interface CompletionRequest {
   temperature: number
 }
 
-export class LlmError {
+export class LlmError extends Error {
   readonly _tag = "LlmError"
-  constructor(readonly message: string) {}
+  constructor(message: string) {
+    super(message)
+    this.name = "LlmError"
+  }
 }
 
 /**

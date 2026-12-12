@@ -102,12 +102,24 @@ export const collectOpencodeSessions = (
               order by time_created desc
               limit 1`,
           )
+          const messageCountV2 = db.query<{ n: number }, [string]>(
+            `select count(*) as n from session_message where session_id = ?`,
+          )
+          const toolCountV2 = db.query<{ n: number }, [string]>(
+            `select count(*) as n from session_part where session_id = ? and type = 'tool'`,
+          )
+          const toolCountV1 = db.query<{ n: number }, [string]>(
+            `select count(*) as n from part
+              where session_id = ? and json_extract(data, '$.type') = 'tool'`,
+          )
 
           return sessions.map((row) => {
             const text =
               lastTextV2.get(row.id)?.text ?? lastTextV1.get(row.id)?.text ?? ""
             const tool =
               lastToolV2.get(row.id)?.tool ?? lastToolV1.get(row.id)?.tool ?? undefined
+            const messageCount = messageCountV2.get(row.id)?.n ?? 0
+            const toolCount = toolCountV2.get(row.id)?.n ?? toolCountV1.get(row.id)?.n ?? 0
             return {
               key: `opencode:${row.id}`,
               source: "opencode" as const,
@@ -119,6 +131,8 @@ export const collectOpencodeSessions = (
               updatedAt: row.time_updated,
               lastText: text,
               lastTool: tool,
+              messageCount,
+              toolCount,
               tokens: (row.tokens_input ?? 0) + (row.tokens_output ?? 0),
               cost: row.cost ?? 0,
             } satisfies SessionSnapshot

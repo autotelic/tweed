@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect"
 import { basename } from "node:path"
-import type { TweedConfig } from "./config.ts"
+import { readSecrets, type TweedConfig } from "./config.ts"
 import type {
   Feed,
   FeedItem,
@@ -9,6 +9,7 @@ import type {
 } from "./schema.ts"
 import { collectSessions } from "./state/collect.ts"
 import { complete } from "./llm.ts"
+import { makeSparks, writeWithInkling } from "./writer.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -107,6 +108,8 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
     tokens: session.tokens,
     cost: session.cost,
     tool: session.lastTool,
+    messages: session.messageCount,
+    tools: session.toolCount,
   },
   actions: ["prompt", "continue", "approve", "fork"],
 })
@@ -128,39 +131,85 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     }
 
     const digests = sessions.map(digestOf)
-    const completion = yield* Effect.result(
-      complete(cfg, {
-        system: SYSTEM,
-        user: JSON.stringify(digests),
-        maxTokens: 6000,
-        temperature: 0.85,
-      }),
-    )
-
-    let posts: ReadonlyArray<GeneratedPost> = []
     const generationWarnings = [...warnings]
-    if (Result.isFailure(completion)) {
-      generationWarnings.push(`model: ${completion.failure.message}`)
-    } else {
-      try {
-        posts = parsePosts(completion.success)
-      } catch (cause) {
-        generationWarnings.push(
-          `model output: ${cause instanceof Error ? cause.message : String(cause)}`,
-        )
+    let items: FeedItem[] | undefined
+    let writerName = cfg.model
+
+    if (cfg.writer === "inkling") {
+      const hasTinkerKey =
+        (process.env.TINKER_API_KEY ?? readSecrets(cfg).TINKER_API_KEY ?? "").length > 0
+      if (!hasTinkerKey) {
+        generationWarnings.push("inkling: TINKER_API_KEY not set in ~/.tweed/env")
+      } else {
+        const sparksResult = yield* Effect.result(makeSparks(cfg, digests))
+        if (Result.isFailure(sparksResult)) {
+          generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
+        } else {
+          const sparkByKey = new Map(sparksResult.success.map((spark) => [spark.key, spark]))
+          const ordered = sessions.map((session) => {
+            const spark = sparkByKey.get(session.key)
+            return (
+              spark ?? {
+                key: session.key,
+                spark: clamp(`${session.title}. ${session.lastText}`, 140),
+              }
+            )
+          })
+          const tweetsResult = yield* Effect.result(writeWithInkling(cfg, ordered))
+          if (Result.isFailure(tweetsResult)) {
+            generationWarnings.push(`inkling: ${tweetsResult.failure.message}`)
+          } else if (tweetsResult.success.length === sessions.length) {
+            items = sessions.map((session, index) =>
+              toItem(session, {
+                key: session.key,
+                text: tweetsResult.success[index] || fallbackPost(session).text,
+                quote: null,
+              }),
+            )
+            writerName = "inkling-2-mini-tweet-v5"
+          } else {
+            generationWarnings.push(
+              `inkling: returned ${tweetsResult.success.length}/${sessions.length} tweets`,
+            )
+          }
+        }
       }
     }
 
-    const byKey = new Map(posts.map((post) => [post.key, post]))
-    const items = sessions.map((session) => {
-      const post = byKey.get(session.key) ?? fallbackPost(session)
-      return toItem(session, post)
-    })
+    if (items === undefined) {
+      const completion = yield* Effect.result(
+        complete(cfg, {
+          system: SYSTEM,
+          user: JSON.stringify(digests),
+          maxTokens: 6000,
+          temperature: 0.85,
+        }),
+      )
+
+      let posts: ReadonlyArray<GeneratedPost> = []
+      if (Result.isFailure(completion)) {
+        generationWarnings.push(`model: ${completion.failure.message}`)
+      } else {
+        try {
+          posts = parsePosts(completion.success)
+        } catch (cause) {
+          generationWarnings.push(
+            `model output: ${cause instanceof Error ? cause.message : String(cause)}`,
+          )
+        }
+      }
+
+      const byKey = new Map(posts.map((post) => [post.key, post]))
+      items = sessions.map((session) => {
+        const post = byKey.get(session.key) ?? fallbackPost(session)
+        return toItem(session, post)
+      })
+    }
 
     return {
       version: 1 as const,
       generatedAt: Date.now(),
-      model: cfg.model,
+      model: writerName,
       itemCount: items.length,
       items,
       warnings: generationWarnings.length > 0 ? generationWarnings : undefined,

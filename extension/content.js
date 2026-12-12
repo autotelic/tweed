@@ -25,6 +25,8 @@
     refreshTimer: null,
     routeTimer: null,
     scanning: false,
+    template: null,
+    firstScanAt: undefined,
     theme: null,
   };
 
@@ -84,20 +86,38 @@
 
   const ICONS = {
     prompt:
-      "M1.75 10c0-4.42 3.58-8 8-8h4.37c4.49 0 8.13 3.64 8.13 8.13 0 2.96-1.61 5.68-4.2 7.11l-8.05 4.46v-3.69h-.07c-4.49.1-8.18-3.51-8.18-8.01Z",
+      "M1.751 10c0-4.42 3.584-8 8.005-8h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11l-8.054 4.46v-3.69h-.067c-4.49.1-8.183-3.51-8.183-8.01zm8.005-6c-3.317 0-6.005 2.69-6.005 6 0 3.37 2.77 6.08 6.138 6.01l.351-.01h1.761v2.3l5.087-2.81c1.951-1.08 3.163-3.13 3.163-5.36 0-3.39-2.744-6.13-6.129-6.13H9.756z",
     continue:
-      "M4 9h11.5V4.5L21 12l-5.5 7.5V15H4a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2Z",
+      "M4.5 3.88l4.432 4.14-1.364 1.46L5.5 7.55V16c0 1.1.896 2 2 2H13v2H7.5c-2.209 0-4-1.79-4-4V7.55L1.432 9.48.068 8.02 4.5 3.88zM16.5 6H11V4h5.5c2.209 0 4 1.79 4 4v8.45l2.068-1.93 1.364 1.46-4.432 4.14-4.432-4.14 1.364-1.46 2.068 1.93V8c0-1.1-.896-2-2-2z",
     approve:
-      "M12 21s-7.5-4.35-9.6-8.4C.9 9.2 2.3 5.3 6 5.3c2.1 0 3.6 1.1 4.5 2.4l1.5 2 1.5-2C14.4 6.4 15.9 5.3 18 5.3c3.7 0 5.1 3.9 3.6 7.3C19.5 16.65 12 21 12 21Z",
+      "M16.697 5.5c-1.222-.06-2.679.51-3.89 2.16l-.805 1.09-.806-1.09C9.984 6.01 8.526 5.44 7.304 5.5c-1.243.07-2.349.78-2.91 1.91-.552 1.12-.633 2.78.479 4.82 1.074 1.97 3.257 4.27 7.129 6.61 3.87-2.34 6.052-4.64 7.126-6.61 1.111-2.04 1.03-3.7.477-4.82-.561-1.13-1.666-1.84-2.908-1.91zm4.187 7.69c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z",
     fork:
-      "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm12 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM5 9v3a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M12 14v7m-3-3 3 3 3-3",
+      "M12 2.59l5.7 5.7-1.41 1.42L13 6.41V16h-2V6.41l-3.3 3.3-1.41-1.42L12 2.59zM21 15l-.02 3.51c0 1.38-1.12 2.49-2.5 2.49H5.5C4.11 21 3 19.88 3 18.5V15h2v3.5c0 .28.22.5.5.5h12.98c.28 0 .5-.22.5-.5L19 15h2z",
   };
 
-  const ACTION_LABELS = {
-    prompt: "Reply",
-    continue: "Continue",
-    approve: "Approve",
-    fork: "Fork",
+  const VERIFIED_PATH =
+    "M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z";
+
+  const verifiedBadge = (item) => {
+    const wrap = el("span", "tweed-badge");
+    wrap.title = `${item.source === "pi" ? "pi" : "opencode"} session · ${item.status}`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 22 22");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Verified account");
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", VERIFIED_PATH);
+    path.setAttribute("fill", "currentColor");
+    group.appendChild(path);
+    svg.appendChild(group);
+    wrap.appendChild(svg);
+    return wrap;
+  };
+
+  const projectInitial = (name) => {
+    const project = name.includes("·") ? name.split("·").pop().trim() : name;
+    return (project[0] || "?").toUpperCase();
   };
 
   const ACTION_TITLES = {
@@ -114,11 +134,7 @@
     svg.classList.add("tweed-icon");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", ICONS[name]);
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.8");
-    path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("fill", "currentColor");
     svg.appendChild(path);
     return svg;
   };
@@ -157,8 +173,19 @@
       button.type = "button";
       button.dataset.act = action;
       button.title = ACTION_TITLES[action] || action;
-      button.appendChild(icon(action));
-      button.appendChild(el("span", "tweed-action-label", ACTION_LABELS[action] || action));
+      button.setAttribute("aria-label", ACTION_TITLES[action] || action);
+      const iconWrap = el("span", "tweed-icon-wrap");
+      iconWrap.appendChild(icon(action));
+      button.appendChild(iconWrap);
+      const count =
+        action === "prompt"
+          ? item.metrics.messages
+          : action === "continue"
+            ? item.metrics.tools
+            : undefined;
+      if (count !== undefined && count > 0) {
+        button.appendChild(el("span", "tweed-count", compact(count)));
+      }
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -211,9 +238,226 @@
     card.appendChild(composer);
   };
 
-  const renderCard = (item) => {
+  const captureTemplate = () => {
+    const tweets = [...document.querySelectorAll('article[data-testid="tweet"]')];
+    const tweet = tweets.find(
+      (candidate) =>
+        candidate.querySelector('[data-testid="reply"]') &&
+        candidate.querySelector('[data-testid="retweet"]') &&
+        candidate.querySelector('[data-testid="like"]') &&
+        candidate.querySelector('[data-testid="bookmark"]') &&
+        candidate.querySelector('[data-testid="tweetText"]'),
+    );
+    if (!tweet) return null;
+    const cell = tweet.closest('[data-testid="cellInnerDiv"]') ?? tweet.parentElement;
+    let separator;
+    if (cell) {
+      for (const node of [cell, ...cell.querySelectorAll("*")]) {
+        const style = getComputedStyle(node);
+        if (
+          parseFloat(style.borderBottomWidth) > 0 &&
+          style.borderBottomColor !== "rgba(0, 0, 0, 0)"
+        ) {
+          separator = style.borderBottomColor;
+          break;
+        }
+      }
+    }
+    const cloneButton = (id) =>
+      tweet.querySelector(`[data-testid="${id}"]`)?.cloneNode(true) ?? null;
+    return {
+      article: tweet.cloneNode(true),
+      buttons: {
+        prompt: cloneButton("reply"),
+        continue: cloneButton("retweet"),
+        approve: cloneButton("like"),
+        fork: cloneButton("bookmark"),
+      },
+      verified:
+        document.querySelector('svg[data-testid="icon-verified"]')?.cloneNode(true) ?? null,
+      separator,
+    };
+  };
+
+  const avatarDataUri = (item) => {
+    const initial = projectInitial(item.author.name);
+    const hue = item.author.hue;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},72%,55%)"/><stop offset="1" stop-color="hsl(${(hue + 42) % 360},76%,43%)"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><text x="40" y="53" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="36" font-weight="700" fill="#fff">${initial}</text></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  };
+
+  const makeVerified = (item, template) => {
+    let svg;
+    if (template.verified) {
+      svg = template.verified.cloneNode(true);
+    } else {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 22 22");
+      svg.setAttribute("width", "18.75");
+      svg.setAttribute("height", "18.75");
+      const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", VERIFIED_PATH);
+      path.setAttribute("fill", "currentColor");
+      group.appendChild(path);
+      svg.appendChild(group);
+    }
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Verified account");
+    svg.removeAttribute("data-testid");
+    const pi = item.source === "pi";
+    svg.style.color = pi ? "rgb(120, 86, 255)" : "rgb(0, 186, 124)";
+    svg.style.filter = pi
+      ? "drop-shadow(0 0 3px rgba(120, 86, 255, 0.45))"
+      : "drop-shadow(0 0 3px rgba(0, 186, 124, 0.45))";
+    return svg;
+  };
+
+  const renderTemplateCard = (item, template) => {
     const cell = el("div", "tweed-cell");
     cell.dataset.tweedId = item.id;
+    cell.dataset.harness = item.source;
+    if (template.separator) cell.style.setProperty("--tweed-separator", template.separator);
+
+    const article = template.article.cloneNode(true);
+    article.removeAttribute("aria-labelledby");
+    article.removeAttribute("data-testid");
+    article
+      .querySelectorAll(
+        '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="socialContext"],[data-testid="videoPlayer"],[data-testid="videoComponent"]',
+      )
+      .forEach((node) => node.remove());
+    article.querySelectorAll('div[role="link"]').forEach((link) => {
+      const container = link.closest("[aria-labelledby]");
+      if (container && container !== article) container.remove();
+    });
+
+    const avatarBox = [...article.querySelectorAll("div")].find((node) =>
+      (node.getAttribute("style") || "").includes("width: 40px"),
+    );
+    if (avatarBox) {
+      avatarBox.replaceChildren();
+      const avatar = el("div", "tweed-template-avatar");
+      avatar.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
+      avatar.textContent = projectInitial(item.author.name);
+      avatarBox.appendChild(avatar);
+    } else {
+      const avatar = article.querySelector('[data-testid="Tweet-User-Avatar"] img');
+      if (avatar) {
+        avatar.src = avatarDataUri(item);
+        avatar.alt = "";
+        avatar.removeAttribute("srcset");
+        avatar.removeAttribute("sizes");
+      }
+    }
+
+    const name = article.querySelector('[data-testid="User-Name"]');
+    if (name) {
+      name.querySelectorAll('svg[data-testid="icon-verified"]').forEach((node) => node.remove());
+      const spans = [...name.querySelectorAll("span")];
+      if (spans[0]) spans[0].textContent = item.author.name;
+      const handle = spans.find((span) => span.textContent.startsWith("@"));
+      if (handle) handle.textContent = item.author.handle;
+      const time = name.querySelector("time");
+      if (time) {
+        time.textContent = timeAgo(item.timestamp);
+        time.setAttribute("datetime", new Date(item.timestamp).toISOString());
+      }
+      const badge = makeVerified(item, template);
+      const nameLink = name.querySelector("a");
+      const badgeSlot = [...name.querySelectorAll('div[dir="ltr"]')].find(
+        (div) => div.textContent.trim() === "" && div.querySelector("span") !== null,
+      );
+      if (badgeSlot) {
+        const target = badgeSlot.querySelector("span") ?? badgeSlot;
+        target.replaceChildren(badge);
+      } else if (nameLink) {
+        nameLink.insertAdjacentElement("afterend", badge);
+      } else {
+        name.prepend(badge);
+      }
+    }
+
+    const text = article.querySelector('[data-testid="tweetText"]');
+    if (text) text.textContent = item.text;
+
+    const group = article.querySelector('div[role="group"]');
+    if (group) {
+      group.replaceChildren();
+      for (const action of item.actions) {
+        const proto = template.buttons[action];
+        if (!proto) continue;
+        const button = proto.cloneNode(true);
+        button.setAttribute("data-act", action);
+        button.setAttribute("aria-label", ACTION_TITLES[action] || action);
+        button.setAttribute("title", ACTION_TITLES[action] || action);
+        button.removeAttribute("aria-expanded");
+        button.removeAttribute("aria-haspopup");
+        button.removeAttribute("data-testid");
+        if (action === "fork") {
+          const path = button.querySelector("svg path");
+          if (path) path.setAttribute("d", ICONS.fork);
+        }
+        const count =
+          action === "prompt"
+            ? item.metrics.messages
+            : action === "continue"
+              ? item.metrics.tools
+              : undefined;
+        const holder = button.querySelector('[data-testid="app-text-transition-container"]');
+        if (holder) {
+          if (count !== undefined && count > 0) {
+            const inner = holder.querySelector("span span") || holder;
+            inner.textContent = compact(count);
+          } else {
+            holder.remove();
+          }
+        }
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (action === "prompt") {
+            const composer = cell.querySelector(".tweed-composer");
+            composer.hidden = !composer.hidden;
+            if (!composer.hidden) composer.querySelector("textarea").focus();
+            return;
+          }
+          sendAction(cell, item, action);
+        });
+        group.appendChild(button);
+      }
+    }
+
+    article.querySelectorAll("a").forEach((anchor) => {
+      anchor.removeAttribute("href");
+      anchor.removeAttribute("role");
+      anchor.removeAttribute("tabindex");
+    });
+    article.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+    article.querySelectorAll("[data-testid]").forEach((node) => node.removeAttribute("data-testid"));
+
+    cell.appendChild(article);
+    renderComposer(cell, item);
+    const note = el("div", "tweed-note");
+    note.hidden = true;
+    cell.appendChild(note);
+    return cell;
+  };
+
+  const renderCard = (item) => {
+    if (state.template === null) state.template = captureTemplate();
+    if (state.template !== null) return renderTemplateCard(item, state.template);
+    return renderCustomCard(item);
+  };
+
+  const renderCustomCard = (item) => {
+    const cell = el("div", "tweed-cell");
+    cell.dataset.tweedId = item.id;
+    cell.dataset.harness = item.source;
+    cell.dataset.tweedFallback = "1";
+    if (state.template?.separator) {
+      cell.style.setProperty("--tweed-separator", state.template.separator);
+    }
     const card = el("div", "tweed-card");
     card.dataset.status = item.status;
     cell.appendChild(card);
@@ -221,37 +465,19 @@
     const head = el("div", "tweed-head");
     const avatar = el("div", "tweed-avatar");
     avatar.style.setProperty("--tweed-hue", String(item.author.hue));
-    avatar.textContent = item.source === "pi" ? "π" : "⌘";
+    avatar.textContent = projectInitial(item.author.name);
     head.appendChild(avatar);
 
     const ident = el("div", "tweed-ident");
     const line1 = el("div", "tweed-line1");
     line1.appendChild(el("span", "tweed-name", item.author.name));
-    line1.appendChild(el("span", "tweed-badge", "TWEED"));
+    line1.appendChild(verifiedBadge(item));
     line1.appendChild(el("span", "tweed-handle", item.author.handle));
     line1.appendChild(el("span", "tweed-dot", "·"));
     const time = el("span", "tweed-time", timeAgo(item.timestamp));
     time.dataset.timestamp = String(item.timestamp);
     line1.appendChild(time);
     ident.appendChild(line1);
-
-    const line2 = el("div", "tweed-line2");
-    line2.appendChild(
-      el(
-        "span",
-        "tweed-status",
-        item.status === "working"
-          ? "working"
-          : item.status === "blocked"
-            ? "blocked"
-            : item.status === "idle"
-              ? "idle"
-              : "unknown",
-      ),
-    );
-    line2.lastChild.dataset.state = item.status;
-    line2.appendChild(el("span", "tweed-source", item.source));
-    ident.appendChild(line2);
     head.appendChild(ident);
     card.appendChild(head);
 
@@ -263,15 +489,6 @@
       quote.appendChild(el("div", "tweed-quote-text", item.quote.text));
       card.appendChild(quote);
     }
-
-    const metrics = [];
-    if (item.metrics.model) metrics.push(item.metrics.model);
-    if (item.metrics.tokens) metrics.push(`${compact(item.metrics.tokens)} tok`);
-    if (item.metrics.cost && item.metrics.cost > 0) {
-      metrics.push(`$${item.metrics.cost.toFixed(3)}`);
-    }
-    if (item.metrics.tool) metrics.push(item.metrics.tool);
-    if (metrics.length > 0) card.appendChild(el("div", "tweed-metrics", metrics.join("  ·  ")));
 
     renderActions(card, item);
     renderComposer(card, item);
@@ -308,6 +525,21 @@
     try {
       const primary = document.querySelector('[data-testid="primaryColumn"]');
       if (!primary) return;
+
+      // Reuse a real tweet's DOM/classes for layout and colors. On the first
+      // scan the timeline often has cells but no article yet, so wait briefly
+      // rather than locking in the fallback renderer forever.
+      if (state.template === null) state.template = captureTemplate();
+      if (
+        state.template !== null &&
+        document.querySelector(".tweed-cell[data-tweed-fallback]") !== null
+      ) {
+        clearCards();
+      }
+      if (state.template === null) {
+        if (state.firstScanAt === undefined) state.firstScanAt = Date.now();
+        if (Date.now() - state.firstScanAt < 5000) return;
+      }
 
       const cells = primary.querySelectorAll('[data-testid="cellInnerDiv"]');
       for (const cell of cells) {

@@ -18,6 +18,7 @@ interface ParsedTranscript {
   lastTool?: string
   updatedAt: number
   messageCount: number
+  toolCount: number
   directory?: string
 }
 
@@ -124,6 +125,7 @@ const parseTranscript = (path: string): ParsedTranscript => {
   let lastTool: string | undefined
   let updatedAt = st.mtimeMs
   let messageCount = 0
+  let toolCount = 0
   let directory: string | undefined
 
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -156,7 +158,10 @@ const parseTranscript = (path: string): ParsedTranscript => {
     }
     if (msg.role === "assistant") {
       for (const part of parts) {
-        if (part.type === "toolCall" && typeof part.name === "string") lastTool = part.name
+        if (part.type === "toolCall") {
+          toolCount += 1
+          if (typeof part.name === "string") lastTool = part.name
+        }
         if (part.type === "text" && part.text?.trim()) lastText = part.text
       }
     }
@@ -168,6 +173,7 @@ const parseTranscript = (path: string): ParsedTranscript => {
     lastTool,
     updatedAt,
     messageCount,
+    toolCount,
     directory,
   }
   transcriptCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, parsed })
@@ -202,6 +208,7 @@ export const collectPiSessions = (
         lastText: parsed?.lastText ?? "",
         lastTool: parsed?.lastTool,
         messageCount: parsed?.messageCount,
+        toolCount: parsed?.toolCount,
       })
     }
     return sessions

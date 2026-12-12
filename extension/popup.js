@@ -1,3 +1,10 @@
+const params = new URLSearchParams(location.search);
+if (params.has("reload")) {
+  // Loading the popup with ?reload=1 restarts the unpacked extension, which
+  // is the only way to pick up content-script/CSS edits without a manual click.
+  chrome.runtime.reload();
+}
+
 const send = (message) =>
   new Promise((resolve) => chrome.runtime.sendMessage(message, resolve));
 

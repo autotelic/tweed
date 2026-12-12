@@ -43,6 +43,34 @@ Load the extension:
 A small `tweed` pill in the bottom-right shows how many posts were injected. If the bridge
 is down, the pill turns red.
 
+## Writer
+
+Two stages:
+
+1. A cheap model compresses each session into an 8–18 word **spark**.
+2. `poseljacob/Inkling-2-Mini-tweet-v5` writes the tweet from that spark on Tinker.
+
+The writer is not a local Hugging Face checkpoint; it is a public Tinker sampler. Install the
+Python runtime once:
+
+```sh
+uv venv .venv --python 3.12
+uv pip install tinker tinker-cookbook
+```
+
+Put the Tinker key beside the config, not in it:
+
+```sh
+echo 'TINKER_API_KEY=...' >> ~/.tweed/env
+chmod 600 ~/.tweed/env
+```
+
+`~/.tweed/env` is read for each generation and passed only to the writer subprocess. If the
+key or runtime is missing, the bridge falls back to the cheap model and records a warning in
+the feed; it never fails the pass.
+
+Set `"writer": "deepseek"` in `~/.tweed/config.json` to skip Inkling entirely.
+
 ## Controls
 
 The icons keep Twitter's shape and change the verb. Hover any of them for the full label.

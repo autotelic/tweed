@@ -95,6 +95,9 @@ export const startServer = async (cfg: TweedConfig): Promise<Bridge> => {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: cfg.port,
+    // A generation pass can take longer than Bun's 10s default (spark model,
+    // then Tinker); the extension's /api/generate call must not be cut off.
+    idleTimeout: 255,
     async fetch(request) {
       const url = new URL(request.url)
       const origin = ALLOWED_ORIGIN(request.headers.get("origin"))

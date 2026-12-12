@@ -8,10 +8,17 @@ export interface TweedConfig {
   port: number
   /** How often `tweed serve` regenerates the feed. */
   intervalMinutes: number
-  /** Cheap model used to write the posts. */
+  /** Cheap model used to write the posts (and the sparks for Inkling). */
   model: string
+  /** Which writer turns sparks into posts. */
+  writer: "inkling" | "deepseek"
   /** Provider whose credentials are read through `pi auth`. */
   provider: string
+  /** The Inkling v5 sampler on Tinker. */
+  inklingModelPath: string
+  inklingBaseModel: string
+  pythonBin: string
+  inklingTimeoutMs: number
   /** Only surface sessions touched within this window. */
   lookbackHours: number
   /** Cap on sessions fed to the model per pass. */
@@ -32,7 +39,13 @@ export const DEFAULT_CONFIG: TweedConfig = {
   port: 4747,
   intervalMinutes: 15,
   model: "deepseek-v4.1-flash",
+  writer: "inkling",
   provider: "opencode-go",
+  inklingModelPath:
+    "tinker://480f3ca7-0631-533b-9ae8-adc357c500ed:train:0/sampler_weights/unbiased_writer_v5-rest-final",
+  inklingBaseModel: "thinkingmachines/Inkling-2-Mini",
+  pythonBin: join(homedir(), "autotelic", "tweed", ".venv", "bin", "python"),
+  inklingTimeoutMs: 180_000,
   lookbackHours: 48,
   maxSessions: 10,
   excludeDirectories: [join(homedir(), "autotelic", "tweed")],
@@ -56,6 +69,7 @@ const HAND_EDITED: ReadonlyArray<keyof TweedConfig> = [
   "port",
   "intervalMinutes",
   "model",
+  "writer",
   "provider",
   "lookbackHours",
   "maxSessions",
@@ -70,6 +84,26 @@ export const feedPath = (cfg: TweedConfig = DEFAULT_CONFIG): string =>
 
 export const logPath = (cfg: TweedConfig = DEFAULT_CONFIG, name = "bridge"): string =>
   join(cfg.home, "logs", `${name}.log`)
+
+/**
+ * Local secrets live beside the config, not in it: `KEY=value` lines in
+ * `~/.tweed/env`. The file is read once per generation and handed to the
+ * Python writer; the bridge process never needs it exported.
+ */
+export const readSecrets = (cfg: TweedConfig = DEFAULT_CONFIG): Record<string, string> => {
+  const path = join(cfg.home, "env")
+  if (!existsSync(path)) return {}
+  const secrets: Record<string, string> = {}
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim())
+      if (match) secrets[match[1]!] = match[2]!
+    }
+  } catch {
+    return {}
+  }
+  return secrets
+}
 
 /**
  * Config is a preference, not a contract. A missing or malformed file yields
