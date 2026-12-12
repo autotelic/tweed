@@ -1,0 +1,56 @@
+<!doctype html>
+<html style="color-scheme: dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>tweed mock timeline</title>
+    <style>
+      html, body { margin: 0; background: #000; color: rgb(231, 233, 234); }
+      body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .layout { display: flex; justify-content: center; }
+      [data-testid="primaryColumn"] {
+        width: 600px;
+        border-left: 1px solid rgb(47, 51, 54);
+        border-right: 1px solid rgb(47, 51, 54);
+        min-height: 100vh;
+      }
+      .tweet { padding: 12px 16px; border-bottom: 1px solid rgb(47, 51, 54); }
+      .tweet b { color: #fff; }
+      .tweet .muted { color: rgb(113, 118, 123); }
+      .nav { height: 52px; border-bottom: 1px solid rgb(47, 51, 54); display: grid; place-items: center; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <div data-testid="primaryColumn">
+        <div class="nav">Mock home timeline</div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Someone</b> <span class="muted">@someone · 2m</span><br />This is a real tweet cell, so tweed has something to intersperse with.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Ada</b> <span class="muted">@ada · 9m</span><br />The feed is a list of cells. Every fourth one gets a tweed card.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Grace</b> <span class="muted">@grace · 14m</span><br />Still here.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Alan</b> <span class="muted">@alan · 20m</span><br />Another cell.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Barbara</b> <span class="muted">@barbara · 26m</span><br />Fifth cell.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Edsger</b> <span class="muted">@edsger · 31m</span><br />Sixth cell.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Donald</b> <span class="muted">@donald · 38m</span><br />Seventh cell.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Margaret</b> <span class="muted">@margaret · 44m</span><br />Eighth cell.</article>
+        </div>
+        <div data-testid="cellInnerDiv">
+          <article class="tweet"><b>Ken</b> <span class="muted">@ken · 51m</span><br />Ninth cell, so a second tweed card lands here.</article>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

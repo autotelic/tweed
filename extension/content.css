@@ -1,0 +1,345 @@
+/* All selectors are scoped to tweed-owned nodes. */
+
+.tweed-cell {
+  display: block;
+  width: 100%;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--tweed-bg);
+  color: var(--tweed-text);
+  border-bottom: 1px solid var(--tweed-border);
+  cursor: default;
+}
+
+[data-tweed-theme="dark"] {
+  --tweed-bg: #000;
+  --tweed-text: rgb(231, 233, 234);
+  --tweed-muted: rgb(113, 118, 123);
+  --tweed-border: rgb(47, 51, 54);
+  --tweed-chip: rgba(255, 255, 255, 0.06);
+  --tweed-chip-hover: rgba(255, 255, 255, 0.12);
+  --tweed-quote: rgb(22, 24, 28);
+  --tweed-blue: rgb(29, 155, 240);
+  --tweed-green: rgb(0, 186, 124);
+  --tweed-pink: rgb(249, 24, 128);
+  --tweed-amber: rgb(255, 212, 0);
+}
+
+[data-tweed-theme="light"] {
+  --tweed-bg: #fff;
+  --tweed-text: rgb(15, 20, 25);
+  --tweed-muted: rgb(83, 100, 113);
+  --tweed-border: rgb(239, 243, 244);
+  --tweed-chip: rgba(15, 20, 25, 0.05);
+  --tweed-chip-hover: rgba(15, 20, 25, 0.1);
+  --tweed-quote: rgb(247, 249, 249);
+  --tweed-blue: rgb(29, 155, 240);
+  --tweed-green: rgb(0, 186, 124);
+  --tweed-pink: rgb(249, 24, 128);
+  --tweed-amber: rgb(210, 150, 0);
+}
+
+.tweed-card {
+  padding: 12px 16px 10px;
+  position: relative;
+}
+
+.tweed-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.tweed-avatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tweed-hue, 210) 72% 55%),
+    hsl(calc(var(--tweed-hue, 210) + 42) 76% 43%)
+  );
+}
+
+.tweed-ident {
+  min-width: 0;
+  flex: 1;
+}
+
+.tweed-line1 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.tweed-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tweed-badge {
+  flex: none;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: #fff;
+  background: linear-gradient(135deg, #7c3aed, #db2777);
+}
+
+.tweed-handle,
+.tweed-dot,
+.tweed-time {
+  color: var(--tweed-muted);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tweed-line2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--tweed-muted);
+}
+
+.tweed-status {
+  text-transform: lowercase;
+  font-weight: 600;
+}
+
+.tweed-status[data-state="working"] { color: var(--tweed-blue); }
+.tweed-status[data-state="blocked"] { color: var(--tweed-amber); }
+.tweed-status[data-state="idle"] { color: var(--tweed-muted); }
+
+.tweed-source {
+  opacity: 0.7;
+}
+.tweed-source::before {
+  content: "·";
+  margin-right: 6px;
+}
+
+.tweed-body {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tweed-quote {
+  margin-top: 10px;
+  border: 1px solid var(--tweed-border);
+  border-radius: 14px;
+  padding: 9px 12px;
+  background: var(--tweed-quote);
+}
+
+.tweed-quote-label {
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--tweed-muted);
+  margin-bottom: 2px;
+}
+
+.tweed-quote-text {
+  font-size: 14px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tweed-metrics {
+  margin-top: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--tweed-muted);
+}
+
+.tweed-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 430px;
+  margin: 8px 0 0 -6px;
+}
+
+.tweed-action {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--tweed-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.tweed-action:hover {
+  background: var(--tweed-chip);
+}
+
+.tweed-action[data-act="prompt"]:hover { color: var(--tweed-blue); }
+.tweed-action[data-act="continue"]:hover { color: var(--tweed-green); }
+.tweed-action[data-act="approve"]:hover { color: var(--tweed-pink); }
+.tweed-action[data-act="fork"]:hover { color: var(--tweed-blue); }
+
+.tweed-action.tweed-sent {
+  color: var(--tweed-green);
+}
+
+.tweed-action-label {
+  font-weight: 600;
+}
+
+.tweed-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.tweed-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 9px;
+}
+
+.tweed-composer[hidden],
+.tweed-note[hidden],
+.tweed-quote[hidden] {
+  display: none;
+}
+
+.tweed-composer textarea {
+  flex: 1;
+  min-height: 38px;
+  resize: vertical;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--tweed-border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  outline: none;
+}
+
+.tweed-composer textarea:focus {
+  border-color: var(--tweed-blue);
+  box-shadow: 0 0 0 1px var(--tweed-blue);
+}
+
+.tweed-send {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tweed-blue);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.tweed-send:hover {
+  filter: brightness(1.08);
+}
+
+.tweed-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--tweed-muted);
+}
+
+.tweed-note[data-tone="ok"] { color: var(--tweed-green); }
+.tweed-note[data-tone="bad"] { color: var(--tweed-pink); }
+
+.tweed-cell[data-pending="1"] {
+  opacity: 0.72;
+}
+
+/* -------------------------------------------------------------------- pill */
+
+#tweed-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px 7px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tweed-border);
+  background: color-mix(in srgb, var(--tweed-bg) 84%, transparent);
+  color: var(--tweed-text);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+}
+
+#tweed-pill[data-connected="0"] .tweed-pill-dot {
+  background: var(--tweed-pink);
+}
+
+.tweed-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tweed-blue);
+  flex: none;
+}
+
+.tweed-pill-label {
+  letter-spacing: -0.1px;
+}
+
+.tweed-pill-count {
+  color: var(--tweed-muted);
+  font-weight: 500;
+}
+
+.tweed-pill-refresh {
+  appearance: none;
+  border: 0;
+  background: var(--tweed-chip);
+  color: var(--tweed-text);
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0;
+}
+
+.tweed-pill-refresh:hover {
+  background: var(--tweed-chip-hover);
+}

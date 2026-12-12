@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>tweed</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 13px/1.45 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      body {
+        width: 280px;
+        margin: 0;
+        padding: 14px;
+        background: Canvas;
+        color: CanvasText;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 2px;
+        letter-spacing: -0.2px;
+      }
+      .sub {
+        color: GrayText;
+        margin-bottom: 12px;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+        border-radius: 10px;
+        margin-bottom: 10px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #9aa0a6;
+        flex: none;
+      }
+      .dot.ok { background: #1d9bf0; }
+      .dot.bad { background: #f4212e; }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 6px 0;
+      }
+      .row span:first-child { color: GrayText; }
+      .row span:last-child {
+        text-align: right;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 170px;
+      }
+      button {
+        width: 100%;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 999px;
+        border: 0;
+        background: #1d9bf0;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: color-mix(in srgb, CanvasText 10%, transparent);
+        color: CanvasText;
+      }
+      button:disabled { opacity: 0.55; cursor: default; }
+      .note {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+        color: GrayText;
+        font-size: 11px;
+      }
+      code { font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <h1>tweed</h1>
+    <div class="sub">agent sessions, as a timeline</div>
+
+    <div class="status">
+      <div class="dot" id="dot"></div>
+      <div id="statusText">checking bridge…</div>
+    </div>
+
+    <div class="row"><span>posts</span><span id="count">—</span></div>
+    <div class="row"><span>generated</span><span id="generated">—</span></div>
+    <div class="row"><span>model</span><span id="model">—</span></div>
+
+    <button id="refresh">Refresh feed</button>
+    <button id="regenerate" class="secondary">Regenerate now</button>
+
+    <div class="note">
+      Bridge: <code id="base">http://127.0.0.1:4747</code><br />
+      Open <a href="https://x.com/home" target="_blank" rel="noreferrer">x.com/home</a> to see the feed.
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

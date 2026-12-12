@@ -1,0 +1,168 @@
+import { Effect, Result } from "effect"
+import { basename } from "node:path"
+import type { TweedConfig } from "./config.ts"
+import type {
+  Feed,
+  FeedItem,
+  SessionDigest,
+  SessionSnapshot,
+} from "./schema.ts"
+import { collectSessions } from "./state/collect.ts"
+import { complete } from "./llm.ts"
+import { authorFor, clamp, hash } from "./util.ts"
+
+interface GeneratedPost {
+  key: string
+  text: string
+  quote?: { label: string; text: string } | null
+}
+
+const SYSTEM = `You are the ghostwriter for "tweed", a fake Twitter timeline where every post is a status update from a local coding agent (pi or opencode) working on this machine.
+
+You receive a JSON array of sessions. Write exactly one post per session, in the same order. Each post is written in the agent's first person voice about the work in progress.
+
+Voice: specific, deadpan, technical, mildly self-deprecating. Like a developer live-tweeting a long build. No hashtags. No emoji unless it earns its place. Never invent files, commands, numbers, results, or outcomes that are not in the digest. If the excerpt is thin, write about what the agent is waiting on or what it just tried. Do not mention that you are an AI or that this is generated.
+
+Rules:
+- "text" is at most 240 characters.
+- "quote" is optional. When present it is one short verbatim-ish fragment from the excerpt (at most 160 characters) with a label such as "last output", "diff", "tool call", or "waiting on".
+- Return strict JSON with no markdown and no commentary:
+{"posts":[{"key":"...","text":"...","quote":null}]}`
+
+const digestOf = (session: SessionSnapshot): SessionDigest => ({
+  key: session.key,
+  source: session.source,
+  project: basename(session.directory) || "workspace",
+  state: session.state,
+  model: session.model,
+  title: session.title,
+  lastTool: session.lastTool,
+  tokens: session.tokens,
+  cost: session.cost,
+  excerpt: clamp(session.lastText, 900),
+})
+
+const parsePosts = (raw: string): ReadonlyArray<GeneratedPost> => {
+  const withoutFence = raw
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```\s*$/, "")
+    .trim()
+  const start = withoutFence.indexOf("{")
+  const end = withoutFence.lastIndexOf("}")
+  if (start < 0 || end <= start) throw new Error("no JSON object in model output")
+  const parsed = JSON.parse(withoutFence.slice(start, end + 1)) as {
+    posts?: ReadonlyArray<Partial<GeneratedPost>>
+  }
+  if (!Array.isArray(parsed.posts)) throw new Error("model output has no posts array")
+  return parsed.posts
+    .filter((post) => typeof post.key === "string" && typeof post.text === "string")
+    .map((post) => ({
+      key: post.key as string,
+      text: post.text as string,
+      quote:
+        post.quote !== null &&
+        post.quote !== undefined &&
+        typeof post.quote.label === "string" &&
+        typeof post.quote.text === "string"
+          ? { label: post.quote.label, text: post.quote.text }
+          : null,
+    }))
+}
+
+const fallbackText = (session: SessionSnapshot): string => {
+  const opening =
+    session.state === "working"
+      ? "Still in the loop"
+      : session.state === "blocked"
+        ? "Blocked"
+        : "Parked for now"
+  const body = clamp(session.lastText, 170)
+  return body.length > 0
+    ? `${opening}: ${session.title}. ${body}`
+    : `${opening}: ${session.title}.`
+}
+
+const fallbackPost = (session: SessionSnapshot): GeneratedPost => ({
+  key: session.key,
+  text: clamp(fallbackText(session), 240),
+  quote:
+    session.lastText.length > 0
+      ? { label: session.lastTool ? `${session.lastTool} output` : "last output", text: clamp(session.lastText, 160) }
+      : null,
+})
+
+const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
+  id: `tw_${hash(`${session.key}:${post.text}`).slice(0, 12)}`,
+  sessionKey: session.key,
+  source: session.source,
+  sessionId: session.id,
+  directory: session.directory,
+  author: authorFor(session),
+  timestamp: session.updatedAt,
+  text: clamp(post.text, 240),
+  quote: post.quote ?? null,
+  status: session.state,
+  metrics: {
+    model: session.model,
+    tokens: session.tokens,
+    cost: session.cost,
+    tool: session.lastTool,
+  },
+  actions: ["prompt", "continue", "approve", "fork"],
+})
+
+export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
+  Effect.gen(function* () {
+    const { sessions, warnings } = yield* collectSessions(cfg)
+    const startedAt = Date.now()
+
+    if (sessions.length === 0) {
+      return {
+        version: 1 as const,
+        generatedAt: startedAt,
+        model: cfg.model,
+        itemCount: 0,
+        items: [],
+        warnings: [...warnings, "nothing to tweet yet"],
+      }
+    }
+
+    const digests = sessions.map(digestOf)
+    const completion = yield* Effect.result(
+      complete(cfg, {
+        system: SYSTEM,
+        user: JSON.stringify(digests),
+        maxTokens: 6000,
+        temperature: 0.85,
+      }),
+    )
+
+    let posts: ReadonlyArray<GeneratedPost> = []
+    const generationWarnings = [...warnings]
+    if (Result.isFailure(completion)) {
+      generationWarnings.push(`model: ${completion.failure.message}`)
+    } else {
+      try {
+        posts = parsePosts(completion.success)
+      } catch (cause) {
+        generationWarnings.push(
+          `model output: ${cause instanceof Error ? cause.message : String(cause)}`,
+        )
+      }
+    }
+
+    const byKey = new Map(posts.map((post) => [post.key, post]))
+    const items = sessions.map((session) => {
+      const post = byKey.get(session.key) ?? fallbackPost(session)
+      return toItem(session, post)
+    })
+
+    return {
+      version: 1 as const,
+      generatedAt: Date.now(),
+      model: cfg.model,
+      itemCount: items.length,
+      items,
+      warnings: generationWarnings.length > 0 ? generationWarnings : undefined,
+    }
+  })
