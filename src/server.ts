@@ -1,4 +1,6 @@
 import { Effect, Result, Schema } from "effect"
+import { appendFileSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
 import { loadConfig, feedPath, type TweedConfig } from "./config.ts"
 import { generateFeed } from "./generate.ts"
 import { readFeed, writeFeed } from "./feed.ts"
@@ -150,8 +152,40 @@ export const startServer = async (cfg: TweedConfig): Promise<Bridge> => {
         }
       }
 
-      if (url.pathname === "/api/action" && request.method === "POST") {
-        let body: unknown
+      if (url.pathname === "/api/collect" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as { tweets?: unknown }
+          const tweets = Array.isArray(body.tweets) ? body.tweets : []
+          const dir = join(process.cwd(), "research", "corpus")
+          mkdirSync(dir, { recursive: true })
+          const path = join(dir, "anomaly-tweets.jsonl")
+          let count = 0
+          for (const tweet of tweets) {
+            if (tweet === null || typeof tweet !== "object") continue
+            const row = tweet as { handle?: unknown; text?: unknown; time?: unknown }
+            if (typeof row.text !== "string" || typeof row.handle !== "string") continue
+            if (row.text.trim().length === 0) continue
+            appendFileSync(
+              path,
+              JSON.stringify({
+                handle: row.handle,
+                text: row.text,
+                time: typeof row.time === "string" ? row.time : "",
+              }) + "\n",
+            )
+            count += 1
+          }
+          return json({ ok: true, count }, 200, origin)
+        } catch (cause) {
+          return json(
+            { ok: false, message: cause instanceof Error ? cause.message : String(cause) },
+            400,
+            origin,
+          )
+        }
+      }
+
+      if (url.pathname === "/api/action" && request.method === "POST") {        let body: unknown
         try {
           body = await request.json()
         } catch {

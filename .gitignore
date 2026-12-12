@@ -9,3 +9,9 @@ node_modules/
 # Python writer runtime
 .venv/
 __pycache__/
+
+# Research model artifacts (regenerable; too large for git)
+research/model/
+research/model-smol/
+research/model-smol-sparks/
+research/.venv/

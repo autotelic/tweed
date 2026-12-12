@@ -39,6 +39,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "tweed:collect") {
+    request("/api/collect", { method: "POST", body: JSON.stringify({ tweets: message.tweets }) })
+      .then((result) => sendResponse({ ok: true, result }))
+      .catch((error) => sendResponse({ ok: false, error: String(error) }));
+    return true;
+  }
+
   if (message?.type === "tweed:generate") {
     request("/api/generate", { method: "POST" })
       .then((feed) => sendResponse({ ok: true, feed }))

@@ -16,7 +16,6 @@
     onHome: false,
     items: [],
     index: 0,
-    injected: 0,
     scanned: 0,
     generatedAt: 0,
     feed: null,
@@ -573,6 +572,12 @@
       if (container && container !== article) container.remove();
     });
     article.querySelector('button[aria-label="More"]')?.remove();
+    article.querySelectorAll("button").forEach((button) => {
+      const label = (button.textContent || "").trim().toLowerCase();
+      if (label === "show more" || label === "show less" || label === "translate post") {
+        button.remove();
+      }
+    });
 
     const avatarContainer = article.querySelector('[data-testid="Tweet-User-Avatar"]');
     const avatarBox =
@@ -821,7 +826,6 @@
       delete cell.dataset.tweedHost;
     }
     state.index = 0;
-    state.injected = 0;
     state.scanned = 0;
   };
 
@@ -866,9 +870,7 @@
         if (item === null) break;
         cell.dataset.tweedItem = item.id;
         cell.appendChild(renderCard(item));
-        state.injected += 1;
       }
-      updatePill();
     } finally {
       state.scanning = false;
     }
@@ -880,51 +882,11 @@
     }
   };
 
-  /* ------------------------------------------------------------------ pill */
-
-  const ensurePill = () => {
-    let pill = document.getElementById("tweed-pill");
-    if (pill) return pill;
-    pill = el("div", "tweed-pill");
-    pill.id = "tweed-pill";
-    const dot = el("span", "tweed-pill-dot");
-    const label = el("span", "tweed-pill-label", "tweed");
-    const count = el("span", "tweed-pill-count", "0");
-    count.dataset.role = "count";
-    const refresh = el("button", "tweed-pill-refresh", "↻");
-    refresh.type = "button";
-    refresh.title = "Refresh the tweed feed";
-    refresh.addEventListener("click", () => loadFeed(true));
-    pill.append(dot, label, count, refresh);
-    document.body.appendChild(pill);
-    return pill;
-  };
-
-  const updatePill = () => {
-    const pill = document.getElementById("tweed-pill");
-    if (!pill) return;
-    const count = pill.querySelector('[data-role="count"]');
-    if (count) count.textContent = `${state.injected}/${state.items.length}`;
-    pill.dataset.connected = state.feed ? "1" : "0";
-  };
-
-  const removePill = () => {
-    document.getElementById("tweed-pill")?.remove();
-  };
-
   /* ---------------------------------------------------------------- loading */
 
-  const loadFeed = async (manual) => {
+  const loadFeed = async () => {
     const response = await send({ type: "tweed:feed" });
-    if (!response?.ok) {
-      const pill = ensurePill();
-      pill.dataset.connected = "0";
-      if (manual) {
-        const label = pill.querySelector(".tweed-pill-label");
-        if (label) label.textContent = "bridge off";
-      }
-      return;
-    }
+    if (!response?.ok) return;
     const feed = response.feed;
     const changed = feed.generatedAt !== state.generatedAt;
     state.feed = feed;
@@ -934,8 +896,6 @@
       state.byId = new Map(state.items.map((item) => [item.id, item]));
       clearCards();
     }
-    ensurePill();
-    updatePill();
     scan();
     applyAllInteractions();
   };
@@ -946,7 +906,6 @@
     if (state.onHome) return;
     state.onHome = true;
     applyTheme();
-    ensurePill();
     loadFeed(false);
     state.refreshTimer = setInterval(() => loadFeed(false), REFRESH_MS);
     state.scanTimer = setInterval(() => {
@@ -961,7 +920,7 @@
         const target = record.target;
         return (
           target instanceof Element &&
-          (target.closest(".tweed-cell") !== null || target.closest("#tweed-pill") !== null)
+          target.closest(".tweed-cell") !== null
         );
       });
       if (!ownChange) scan();
@@ -977,7 +936,6 @@
     state.observer?.disconnect();
     state.observer = null;
     clearCards();
-    removePill();
     delete document.documentElement.dataset.tweedTheme;
   };
 
@@ -988,6 +946,29 @@
       leaveHome();
     }
   };
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.data?.type !== "tweed:scrape") return;
+    const handle = (location.pathname.split("/")[1] ?? "").toLowerCase();
+    const tweets = [...document.querySelectorAll('article[data-testid="tweet"]')]
+      .map((tweet) => {
+        const name = tweet.querySelector('[data-testid="User-Name"]');
+        const author =
+          (name?.innerText ?? "")
+            .split("\n")
+            .find((line) => line.startsWith("@"))
+            ?.slice(1)
+            .toLowerCase() ?? "";
+        return {
+          handle: author,
+          text: tweet.querySelector('[data-testid="tweetText"]')?.innerText ?? "",
+          time: tweet.querySelector("time")?.getAttribute("datetime") ?? "",
+          retweet: tweet.querySelector('[data-testid="socialContext"]') !== null,
+        };
+      })
+      .filter((tweet) => tweet.text && tweet.handle === handle && !tweet.retweet);
+    send({ type: "tweed:collect", tweets });
+  });
 
   loadInteractions();
   state.routeTimer = setInterval(watchRoute, 700);
