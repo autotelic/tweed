@@ -101,6 +101,11 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
   author: authorFor(session),
   timestamp: session.updatedAt,
   text: clamp(post.text, 240),
+  detail: {
+    title: clamp(session.title, 400),
+    lastText: clamp(session.lastText, 3000),
+    lastTool: session.lastTool,
+  },
   quote: post.quote ?? null,
   status: session.state,
   metrics: {

@@ -215,6 +215,26 @@
   color: var(--tweed-green);
 }
 
+.tweed-action.tweed-active[data-act="prompt"] svg,
+.tweed-sheet-action.tweed-active[data-act="prompt"] svg,
+.tweed-action.tweed-active[data-act="fork"] svg,
+.tweed-sheet-action.tweed-active[data-act="fork"] svg {
+  color: var(--tweed-blue) !important;
+  fill: currentColor !important;
+}
+
+.tweed-action.tweed-active[data-act="continue"] svg,
+.tweed-sheet-action.tweed-active[data-act="continue"] svg {
+  color: var(--tweed-green) !important;
+  fill: currentColor !important;
+}
+
+.tweed-action.tweed-active[data-act="approve"] svg,
+.tweed-sheet-action.tweed-active[data-act="approve"] svg {
+  color: var(--tweed-pink) !important;
+  fill: currentColor !important;
+}
+
 .tweed-composer {
   display: flex;
   gap: 8px;
@@ -369,6 +389,27 @@
   overflow-wrap: anywhere;
 }
 
+.tweed-sheet-section-label {
+  margin-top: 14px;
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.tweed-sheet-section-text {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tweed-sheet-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
 .tweed-sheet-quote {
   margin-top: 12px;
   padding: 10px 12px;
@@ -426,6 +467,11 @@
   color: var(--tweed-green);
 }
 
+.tweed-sheet-action[data-act="open"] {
+  border-color: var(--tweed-blue);
+  color: var(--tweed-blue);
+}
+
 .tweed-sheet-copy {
   appearance: none;
   margin-top: 12px;
@@ -463,6 +509,10 @@
 .tweed-harness-button:hover svg path {
   color: rgb(40, 155, 233) !important;
   fill: currentColor !important;
+}
+
+.tweed-cell article:hover {
+  background-color: var(--xdm-bg-hover, rgba(255, 255, 255, 0.03));
 }
 
 /* -------------------------------------------------------------------- pill */

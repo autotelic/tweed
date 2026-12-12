@@ -27,6 +27,8 @@
     scanning: false,
     template: null,
     firstScanAt: undefined,
+    interactions: {},
+    byId: new Map(),
     theme: null,
   };
 
@@ -84,6 +86,81 @@
     return node;
   };
 
+  const ACTION_COLORS = {
+    prompt: "rgb(40, 155, 233)",
+    continue: "rgb(0, 186, 124)",
+    approve: "rgb(249, 24, 128)",
+    fork: "rgb(40, 155, 233)",
+  };
+
+  const ACTION_DONE = {
+    continue: "continued",
+    approve: "approved",
+    fork: "forked",
+  };
+
+  const interactionActive = (item, action) => {
+    const revision = state.interactions[item.sessionKey]?.[action];
+    if (revision === undefined) return false;
+    if (action === "fork") return true;
+    return revision >= (item.timestamp ?? 0);
+  };
+
+  const persistInteractions = () => {
+    try {
+      chrome.storage.local.set({ tweedInteractions: state.interactions });
+    } catch {
+      // extension context may be gone during a reload
+    }
+  };
+
+  const applyActive = (button, item, action) => {
+    if (!interactionActive(item, action)) return;
+    button.classList.add("tweed-active");
+    button.setAttribute("aria-pressed", "true");
+    const svg = button.querySelector("svg");
+    if (!svg) return;
+    svg.style.color = ACTION_COLORS[action] ?? "";
+    svg.style.fill = "currentColor";
+    if (action === "approve") {
+      const path = svg.querySelector("path");
+      if (path) path.setAttribute("d", ACTIVE_HEART_PATH);
+    }
+  };
+
+  const applyAllInteractions = () => {
+    for (const root of document.querySelectorAll(".tweed-cell, .tweed-sheet")) {
+      const item = state.byId.get(root.dataset.tweedId);
+      if (!item) continue;
+      for (const button of root.querySelectorAll("[data-act]")) {
+        applyActive(button, item, button.dataset.act);
+      }
+    }
+  };
+
+  const markInteraction = (item, action) => {
+    if (action === "open") return;
+    const record = { ...(state.interactions[item.sessionKey] ?? {}) };
+    record[action] = item.timestamp;
+    state.interactions[item.sessionKey] = record;
+    persistInteractions();
+    applyAllInteractions();
+  };
+
+  const loadInteractions = () => {
+    try {
+      chrome.storage.local
+        .get("tweedInteractions")
+        .then((data) => {
+          state.interactions = data?.tweedInteractions ?? {};
+          applyAllInteractions();
+        })
+        .catch(() => {});
+    } catch {
+      // plain-page harness has no chrome.storage
+    }
+  };
+
   const ICONS = {
     prompt:
       "M1.751 10c0-4.42 3.584-8 8.005-8h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11l-8.054 4.46v-3.69h-.067c-4.49.1-8.183-3.51-8.183-8.01zm8.005-6c-3.317 0-6.005 2.69-6.005 6 0 3.37 2.77 6.08 6.138 6.01l.351-.01h1.761v2.3l5.087-2.81c1.951-1.08 3.163-3.13 3.163-5.36 0-3.39-2.744-6.13-6.129-6.13H9.756z",
@@ -94,6 +171,9 @@
     fork:
       "M12 2.59l5.7 5.7-1.41 1.42L13 6.41V16h-2V6.41l-3.3 3.3-1.41-1.42L12 2.59zM21 15l-.02 3.51c0 1.38-1.12 2.49-2.5 2.49H5.5C4.11 21 3 19.88 3 18.5V15h2v3.5c0 .28.22.5.5.5h12.98c.28 0 .5-.22.5-.5L19 15h2z",
   };
+
+  const ACTIVE_HEART_PATH =
+    "M20.884 13.19c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z";
 
   const VERIFIED_PATH =
     "M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z";
@@ -190,6 +270,7 @@
     });
     delete card.dataset.pending;
     if (response?.ok) {
+      markInteraction(item, action);
       setNote(card, response.result?.message || "sent", "ok");
       const button = card.querySelector(`[data-act="${action}"]`);
       if (button) button.classList.add("tweed-sent");
@@ -218,9 +299,14 @@
           if (!composer.hidden) composer.querySelector("textarea").focus();
           return;
         }
+        if (interactionActive(item, action)) {
+          setNote(card, `already ${ACTION_DONE[action] || action}`, "ok");
+          return;
+        }
         sendAction(card, item, action);
       });
       row.appendChild(button);
+      applyActive(button, item, action);
     }
     card.appendChild(row);
   };
@@ -265,6 +351,7 @@
     document.querySelector(".tweed-sheet-backdrop")?.remove();
     const backdrop = el("div", "tweed-sheet-backdrop");
     const sheet = el("div", "tweed-sheet");
+    sheet.dataset.tweedId = item.id;
     sheet.addEventListener("click", (event) => event.stopPropagation());
 
     const head = el("div", "tweed-sheet-head");
@@ -284,6 +371,23 @@
     if (item.directory) metaBits.push(item.directory);
     sheet.appendChild(el("div", "tweed-sheet-meta", metaBits.join(" · ")));
     sheet.appendChild(el("div", "tweed-sheet-text", item.text));
+
+    if (item.detail) {
+      if (item.detail.title) {
+        sheet.appendChild(el("div", "tweed-sheet-section-label", "session"));
+        sheet.appendChild(el("div", "tweed-sheet-section-text", item.detail.title));
+      }
+      if (item.detail.lastText) {
+        sheet.appendChild(el("div", "tweed-sheet-section-label", "latest"));
+        sheet.appendChild(el("div", "tweed-sheet-section-text", item.detail.lastText));
+      }
+      if (item.detail.lastTool) {
+        sheet.appendChild(el("div", "tweed-sheet-section-label", "last tool"));
+        sheet.appendChild(
+          el("div", "tweed-sheet-section-text tweed-sheet-mono", item.detail.lastTool),
+        );
+      }
+    }
 
     if (item.quote) {
       const quote = el("div", "tweed-sheet-quote");
@@ -309,10 +413,26 @@
           if (!composer.hidden) composer.querySelector("textarea").focus();
           return;
         }
+        if (interactionActive(item, action)) {
+          setNote(sheet, `already ${ACTION_DONE[action] || action}`, "ok");
+          return;
+        }
         sendAction(sheet, item, action);
       });
       actions.appendChild(button);
+      applyActive(button, item, action);
     }
+    const open = el("button", "tweed-sheet-action");
+    open.type = "button";
+    open.dataset.act = "open";
+    open.title = "Open this session in herdr";
+    open.appendChild(el("span", "", "Open in herdr"));
+    open.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      sendAction(sheet, item, "open");
+    });
+    actions.appendChild(open);
     sheet.appendChild(actions);
 
     const copy = el(
@@ -439,32 +559,37 @@
     article.removeAttribute("data-testid");
     article
       .querySelectorAll(
-        '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="socialContext"],[data-testid="videoPlayer"],[data-testid="videoComponent"]',
+        '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="socialContext"],[data-testid="videoPlayer"],[data-testid="videoComponent"],[data-testid="tweetMedia"],[data-testid="previewInterstitial"],[data-testid="media"]',
       )
       .forEach((node) => node.remove());
     article.querySelectorAll('div[role="link"]').forEach((link) => {
       const container = link.closest("[aria-labelledby]");
       if (container && container !== article) container.remove();
     });
+    article.querySelector('button[aria-label="More"]')?.remove();
 
-    const avatarBox = [...article.querySelectorAll("div")].find((node) =>
-      (node.getAttribute("style") || "").includes("width: 40px"),
-    );
+    const avatarContainer = article.querySelector('[data-testid="Tweet-User-Avatar"]');
+    const avatarBox =
+      avatarContainer?.querySelector('div[style*="width"]') ?? avatarContainer;
     if (avatarBox) {
       avatarBox.replaceChildren();
       const avatar = el("div", "tweed-template-avatar");
       avatar.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
       avatar.textContent = projectInitial(item.author.name);
       avatarBox.appendChild(avatar);
-    } else {
-      const avatar = article.querySelector('[data-testid="Tweet-User-Avatar"] img');
-      if (avatar) {
-        avatar.src = avatarDataUri(item);
-        avatar.alt = "";
-        avatar.removeAttribute("srcset");
-        avatar.removeAttribute("sizes");
-      }
     }
+
+    // The clone should carry text and controls only: no media, no blank
+    // image shells, no emoji images.
+    article.querySelectorAll("img").forEach((img) => img.remove());
+    article.querySelectorAll('[style*="background-image"]').forEach((node) => {
+      if (node.closest(".tweed-template-avatar") === null) {
+        node.style.backgroundImage = "none";
+        if (node.textContent.trim().length === 0 && node.childElementCount === 0) {
+          node.remove();
+        }
+      }
+    });
 
     const name = article.querySelector('[data-testid="User-Name"]');
     if (name) {
@@ -515,6 +640,22 @@
         }
         const holder = button.querySelector('[data-testid="app-text-transition-container"]');
         if (holder) holder.remove();
+        const hoverColor =
+          action === "continue"
+            ? "rgb(0, 186, 124)"
+            : action === "approve"
+              ? "rgb(249, 24, 128)"
+              : "rgb(40, 155, 233)";
+        const svg = button.querySelector("svg");
+        if (svg) {
+          button.addEventListener("mouseenter", () => {
+            svg.style.color = hoverColor;
+            svg.style.fill = "currentColor";
+          });
+          button.addEventListener("mouseleave", () => {
+            svg.style.color = "";
+          });
+        }
         button.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -524,9 +665,14 @@
             if (!composer.hidden) composer.querySelector("textarea").focus();
             return;
           }
+          if (interactionActive(item, action)) {
+            setNote(cell, `already ${ACTION_DONE[action] || action}`, "ok");
+            return;
+          }
           sendAction(cell, item, action);
         });
         group.appendChild(button);
+        applyActive(button, item, action);
       }
     }
 
@@ -550,7 +696,7 @@
       grok.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openSheet(item);
+        sendAction(cell, item, "open");
       });
     }
 
@@ -756,11 +902,13 @@
     state.generatedAt = feed.generatedAt;
     if (changed || feed.itemCount !== state.items.length) {
       state.items = Array.isArray(feed.items) ? feed.items : [];
+      state.byId = new Map(state.items.map((item) => [item.id, item]));
       clearCards();
     }
     ensurePill();
     updatePill();
     scan();
+    applyAllInteractions();
   };
 
   /* ---------------------------------------------------------------- routing */
@@ -812,6 +960,7 @@
     }
   };
 
+  loadInteractions();
   state.routeTimer = setInterval(watchRoute, 700);
   watchRoute();
 })();

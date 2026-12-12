@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { readSecrets, type TweedConfig } from "./config.ts"
 import { complete, LlmError } from "./llm.ts"
 
@@ -86,22 +86,30 @@ const parseSparks = (raw: string): ReadonlyArray<Spark> => {
 export const makeSparks = (
   cfg: TweedConfig,
   digests: ReadonlyArray<SparkDigest>,
-): Effect.Effect<ReadonlyArray<Spark>, LlmError> =>
-  Effect.gen(function* () {
-    const raw = yield* complete(cfg, {
+): Effect.Effect<ReadonlyArray<Spark>, LlmError> => {
+  const attempt = (maxTokens: number) =>
+    complete(cfg, {
       system: SPARK_SYSTEM,
       user: JSON.stringify(digests),
-      maxTokens: 3000,
+      maxTokens,
       temperature: 0.95,
-    })
-    try {
-      return parseSparks(raw)
-    } catch (cause) {
-      return yield* Effect.fail(
-        new LlmError(cause instanceof Error ? cause.message : String(cause)),
-      )
-    }
+    }).pipe(
+      Effect.flatMap((raw) =>
+        Effect.try({
+          try: () => parseSparks(raw),
+          catch: (cause) =>
+            new LlmError(cause instanceof Error ? cause.message : String(cause)),
+        }),
+      ),
+    )
+  return Effect.gen(function* () {
+    const first = yield* Effect.result(attempt(3000))
+    if (Result.isSuccess(first)) return first.success
+    // The reasoning model occasionally spends the whole budget before emitting
+    // content. One longer retry is cheaper than dropping to the fallback.
+    return yield* attempt(6000)
   })
+}
 
 const writerScript = join(import.meta.dir, "..", "writer", "inkling_writer.py")
 

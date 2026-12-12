@@ -73,18 +73,31 @@ and use the cheap model directly.
 
 ## Controls
 
-The icons keep Twitter's shape and change the verb. Hover any of them for the full label.
+The icons keep Twitter's shape and are wired to session actions.
 
-| Icon | Twitter verb | What it does |
-| --- | --- | --- |
-| 💬 | Reply | Opens a composer; sends your text as the next prompt |
-| 🔁 | Repost | `Continue from where you left off…` |
-| ♡ | Like | `Approved. Proceed with the current plan.` |
-| 🔖 | Bookmark | Forks the session (`pi --fork`, `opencode run --fork`) |
+| Where | Action |
+| --- | --- |
+| Reply | Opens a composer; sends your text as the next prompt |
+| Repost | `Continue from where you left off…` |
+| Heart | Approves and proceeds |
+| Share | Forks the session |
+| Top-right harness mark | Opens the session in herdr |
+| Tweet body | Opens the session thread: initial ask, latest turn, last tool, and controls |
 
-`pi` actions go through the intercom broker, so they land in the live TUI. `opencode`
-actions resume the stored session through `opencode run --session`. Both are restricted to
-the sessions already present in the feed file.
+The top-right mark is the real pi or opencode logo, monochrome, and turns X blue on hover.
+The tweet hover background follows the live theme (including Dim Mode).
+
+**Persistence.** Interactions are stored in `chrome.storage.local` under
+`tweedInteractions`, keyed by session. Approve/continue/prompt are tied to the session revision:
+once the session advances, the transient state clears. Fork is treated as lasting. The heart
+uses X's filled-heart path and stays pink while active, including across feed regenerations.
+
+**herdr.** The bridge action `open` looks up the session in `herdr api snapshot`, focuses the
+matching tab, or creates a tab and starts the agent with the session id. If herdr is not running,
+the action reports that instead of opening a dead session. The binary is `herdrBin` in config.
+
+The card is a clone of a real tweet: media, quote cards, images, and the Grok/More controls are
+stripped before insertion, so there are no blank image shells.
 
 ## Configuration
 

@@ -19,7 +19,13 @@ export const SessionState = Schema.Literals([
 ])
 export type SessionState = typeof SessionState.Type
 
-export const ActionId = Schema.Literals(["prompt", "continue", "approve", "fork"])
+export const ActionId = Schema.Literals([
+  "prompt",
+  "continue",
+  "approve",
+  "fork",
+  "open",
+])
 export type ActionId = typeof ActionId.Type
 
 export const Quote = Schema.Struct({
@@ -45,6 +51,13 @@ export const Metrics = Schema.Struct({
 })
 export type Metrics = typeof Metrics.Type
 
+export const FeedDetail = Schema.Struct({
+  title: Schema.String,
+  lastText: Schema.String,
+  lastTool: Schema.optional(Schema.String),
+})
+export type FeedDetail = typeof FeedDetail.Type
+
 export const FeedItem = Schema.Struct({
   id: Schema.String,
   sessionKey: Schema.String,
@@ -54,6 +67,7 @@ export const FeedItem = Schema.Struct({
   author: Author,
   timestamp: Schema.Finite,
   text: Schema.String,
+  detail: Schema.optional(FeedDetail),
   quote: Schema.optional(Schema.NullOr(Quote)),
   status: SessionState,
   metrics: Metrics,

@@ -35,6 +35,7 @@ export interface TweedConfig {
   piSessionsDir: string
   opencodeDb: string
   opencodeBin: string
+  herdrBin: string
 }
 
 const home = process.env.TWEED_HOME ?? join(homedir(), ".tweed")
@@ -69,6 +70,7 @@ export const DEFAULT_CONFIG: TweedConfig = {
   piSessionsDir: join(homedir(), ".pi", "agent", "sessions"),
   opencodeDb: join(homedir(), ".local", "share", "opencode", "opencode.db"),
   opencodeBin: "opencode",
+  herdrBin: join(homedir(), ".local", "bin", "herdr"),
 }
 
 /** The hand-editable subset. Derived paths stay out of the file. */

@@ -27,6 +27,7 @@ const textFor = (request: ActionRequest): string => {
     if (text.length > 4000) throw new ActionError("prompt is too long (4000 chars max)")
     return text
   }
+  if (request.action === "open") throw new ActionError("open does not take text")
   return PROMPTS[request.action]
 }
 
@@ -35,6 +36,118 @@ const findItem = (feed: Feed, itemId: string): FeedItem => {
   if (item === undefined) throw new ActionError(`unknown feed item: ${itemId}`)
   return item
 }
+
+interface HerdrRun {
+  code: number
+  stdout: string
+  stderr: string
+  json?: {
+    result?: any
+    error?: { code?: string; message?: string }
+  }
+}
+
+const runHerdr = async (cfg: TweedConfig, args: ReadonlyArray<string>): Promise<HerdrRun> => {
+  const proc = Bun.spawn([cfg.herdrBin, ...args], { stdout: "pipe", stderr: "pipe" })
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ])
+  let json: HerdrRun["json"]
+  try {
+    json = JSON.parse(stdout) as HerdrRun["json"]
+  } catch {
+    json = undefined
+  }
+  return { code, stdout, stderr, json }
+}
+
+/** Match a session to its live herdr pane, or open a new tab for it. */
+const openInHerdr = (
+  cfg: TweedConfig,
+  item: FeedItem,
+): Effect.Effect<ActionResult, ActionError> =>
+  Effect.tryPromise({
+    try: async () => {
+      if (!existsSync(cfg.herdrBin)) {
+        throw new ActionError(`herdr is not installed at ${cfg.herdrBin}`)
+      }
+      const id =
+        item.source === "pi"
+          ? (item.sessionKey.split(":").pop() ?? item.sessionId)
+          : item.sessionId
+
+      const snapshot = await runHerdr(cfg, ["api", "snapshot"])
+      if (snapshot.code !== 0 || snapshot.json?.error) {
+        throw new ActionError(
+          snapshot.json?.error?.message ??
+            "herdr is not running; start it with `herdr` and try again",
+        )
+      }
+      const panes: ReadonlyArray<any> =
+        snapshot.json?.result?.snapshot?.panes ?? []
+      const match = panes.find((pane) => {
+        const value = String(pane.agent_session?.value ?? "")
+        if (value.length > 0 && (value.includes(id) || value.includes(item.sessionId))) {
+          return true
+        }
+        const cwd = pane.foreground_cwd ?? pane.cwd
+        const agent = pane.agent_session?.agent ?? ""
+        const source = String(pane.agent_session?.source ?? "")
+        return cwd === item.directory && (agent === item.source || source.includes(item.source))
+      })
+
+      if (match?.tab_id) {
+        const focused = await runHerdr(cfg, ["tab", "focus", match.tab_id])
+        if (focused.code !== 0) {
+          throw new ActionError(focused.stderr.trim() || "could not focus the herdr tab")
+        }
+        return { ok: true, message: `focused herdr ${match.tab_id}` }
+      }
+
+      const created = await runHerdr(cfg, [
+        "tab",
+        "create",
+        "--cwd",
+        item.directory ?? process.cwd(),
+        "--label",
+        `${item.source} ${id}`,
+        "--focus",
+      ])
+      const paneId = created.json?.result?.root_pane?.pane_id
+      if (!paneId) {
+        throw new ActionError(created.stderr.trim() || "herdr did not return a new pane")
+      }
+      const agentName = `${item.source}-${id}`
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, "-")
+        .slice(0, 32)
+      const command =
+        item.source === "pi"
+          ? ["--session", id]
+          : ["--session", item.sessionId]
+      const started = await runHerdr(cfg, [
+        "agent",
+        "start",
+        agentName,
+        "--kind",
+        item.source,
+        "--pane",
+        paneId,
+        "--",
+        ...command,
+      ])
+      if (started.code !== 0) {
+        throw new ActionError(started.stderr.trim() || "could not start the session in herdr")
+      }
+      return { ok: true, message: `opened ${item.source} in a new herdr tab` }
+    },
+    catch: (cause) =>
+      cause instanceof ActionError
+        ? cause
+        : new ActionError(cause instanceof Error ? cause.message : String(cause)),
+  })
 
 /** pi-intercom is the only surface that can wake a live pi turn. */
 const interact = (
@@ -126,6 +239,9 @@ export const performAction = (
           catch: (cause) =>
             cause instanceof ActionError ? cause : new ActionError(String(cause)),
         })
+        if (request.action === "open") {
+          return yield* openInHerdr(cfg, item)
+        }
         const text = yield* Effect.try({
           try: () => textFor(request),
           catch: (cause) =>
