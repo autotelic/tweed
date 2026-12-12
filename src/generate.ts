@@ -9,7 +9,7 @@ import type {
 } from "./schema.ts"
 import { collectSessions } from "./state/collect.ts"
 import { complete } from "./llm.ts"
-import { makeSparks, writeWithInkling } from "./writer.ts"
+import { makeSparks, writeWithInkling, writeWithOllama } from "./writer.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -131,17 +131,73 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     }
 
     const digests = sessions.map(digestOf)
+    const sparkDigests = sessions.map((session) => {
+      const digest = digestOf(session)
+      return {
+        key: digest.key,
+        source: digest.source,
+        project: digest.project,
+        state: digest.state,
+        lastTool: digest.lastTool,
+        excerpt: digest.excerpt,
+      }
+    })
+    let writerName = cfg.model
     const generationWarnings = [...warnings]
     let items: FeedItem[] | undefined
-    let writerName = cfg.model
 
-    if (cfg.writer === "inkling") {
+    if (cfg.writer === "ollama") {
+      const sparksResult = yield* Effect.result(makeSparks(cfg, sparkDigests))
+      if (Result.isFailure(sparksResult)) {
+        generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
+      } else {
+        const sparkByKey = new Map(sparksResult.success.map((spark) => [spark.key, spark]))
+        const ordered = sessions.map((session) => {
+          const spark = sparkByKey.get(session.key)
+          return (
+            spark ?? {
+              key: session.key,
+              spark: clamp(`${session.title}. ${session.lastText}`, 140),
+            }
+          )
+        })
+        const tweetsResult = yield* Effect.result(writeWithOllama(cfg, ordered))
+        if (process.env.TWEED_DEBUG) {
+          ordered.forEach((spark, index) => {
+            console.error(`[tweed] spark ${spark.key}: ${spark.spark}`)
+            const tweet = Result.isSuccess(tweetsResult) ? tweetsResult.success[index] : ""
+            console.error(`[tweed] tweet ${spark.key}: ${tweet || "(empty)"}`)
+          })
+        }
+        if (Result.isFailure(tweetsResult)) {
+          generationWarnings.push(`ollama: ${tweetsResult.failure.message}`)
+        } else if (tweetsResult.success.length === sessions.length) {
+          items = sessions.map((session, index) =>
+            toItem(session, {
+              key: session.key,
+              text:
+                tweetsResult.success[index] ||
+                ordered[index]?.spark ||
+                fallbackPost(session).text,
+              quote: null,
+            }),
+          )
+          writerName = `ollama:${cfg.ollamaModel.split("/").pop() ?? cfg.ollamaModel}`
+        } else {
+          generationWarnings.push(
+            `ollama: returned ${tweetsResult.success.length}/${sessions.length} tweets`,
+          )
+        }
+      }
+    }
+
+    if (cfg.writer === "inkling" && items === undefined) {
       const hasTinkerKey =
         (process.env.TINKER_API_KEY ?? readSecrets(cfg).TINKER_API_KEY ?? "").length > 0
       if (!hasTinkerKey) {
         generationWarnings.push("inkling: TINKER_API_KEY not set in ~/.tweed/env")
       } else {
-        const sparksResult = yield* Effect.result(makeSparks(cfg, digests))
+        const sparksResult = yield* Effect.result(makeSparks(cfg, sparkDigests))
         if (Result.isFailure(sparksResult)) {
           generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
         } else {

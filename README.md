@@ -48,28 +48,28 @@ is down, the pill turns red.
 Two stages:
 
 1. A cheap model compresses each session into an 8–18 word **spark**.
-2. `poseljacob/Inkling-2-Mini-tweet-v5` writes the tweet from that spark on Tinker.
+2. A local tweet model rewrites the spark into the post.
 
-The writer is not a local Hugging Face checkpoint; it is a public Tinker sampler. Install the
-Python runtime once:
-
-```sh
-uv venv .venv --python 3.12
-uv pip install tinker tinker-cookbook
-```
-
-Put the Tinker key beside the config, not in it:
+The default local writer is a Qwen2.5-7B tweet LoRA served by Ollama. It runs offline
+after the one-time pull:
 
 ```sh
-echo 'TINKER_API_KEY=...' >> ~/.tweed/env
-chmod 600 ~/.tweed/env
+ollama pull hf.co/osprey6767/tweet-writer-qwen2.5-7b-v5:Q4_K_M
 ```
 
-`~/.tweed/env` is read for each generation and passed only to the writer subprocess. If the
-key or runtime is missing, the bridge falls back to the cheap model and records a warning in
-the feed; it never fails the pass.
+The spark stage still uses `deepseek-v4.1-flash` through `opencode-go`. The spark carries the
+angle; the local writer is deliberately faithful and only rewords it, so the voice examples
+in `src/writer.ts` are the place to tune the tone.
 
-Set `"writer": "deepseek"` in `~/.tweed/config.json` to skip Inkling entirely.
+The linked `poseljacob/Inkling-2-Mini-tweet-v5` and its LoRA reproductions are adapters for a
+26B MoE base. The full GGUF is 27.8GB, so it is not a browser or laptop model. The 7B Q4
+tweet LoRA is the local equivalent that fits this machine. A browser-only path would need a
+~1B ONNX/WebGPU build, which is a separate conversion project.
+
+Tinker is still available as an option (`"writer": "inkling"`), but it is not the default.
+
+Set `"writer": "deepseek"` in `~/.tweed/config.json` to skip both local and Tinker writers
+and use the cheap model directly.
 
 ## Controls
 
@@ -95,6 +95,8 @@ the sessions already present in the feed file.
   "port": 4747,
   "intervalMinutes": 15,
   "model": "deepseek-v4.1-flash",
+  "writer": "ollama",
+  "ollamaModel": "hf.co/osprey6767/tweet-writer-qwen2.5-7b-v5:Q4_K_M",
   "provider": "opencode-go",
   "lookbackHours": 48,
   "maxSessions": 10,

@@ -124,7 +124,39 @@
     prompt: "Reply — send a prompt to this session",
     continue: "Repost — tell the session to keep going",
     approve: "Like — approve and proceed",
-    fork: "Bookmark — fork this session",
+    fork: "Share — fork this session",
+  };
+
+  const SHEET_LABELS = {
+    prompt: "Reply",
+    continue: "Continue",
+    approve: "Approve",
+    fork: "Fork",
+  };
+
+  const harnessLogo = (source) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", source === "pi" ? "165.29 165.29 469.43 469.43" : "0 0 240 300");
+    svg.setAttribute("width", source === "pi" ? "20" : "16");
+    svg.setAttribute("height", "20");
+    svg.setAttribute("aria-hidden", "true");
+    const add = (d, opacity, evenodd) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      path.setAttribute("fill", "currentColor");
+      if (opacity) path.setAttribute("opacity", opacity);
+      if (evenodd) path.setAttribute("fill-rule", "evenodd");
+      svg.appendChild(path);
+    };
+    if (source === "pi") {
+      add("M165.29 165.29H517.36V400H400V282.65H165.29Z", "1");
+      add("M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z", ".72");
+      add("M517.36 400H634.72V634.72H517.36Z", ".45");
+    } else {
+      add("M0 0h240v300H0V0zm60 60v180h120V60H60z", "1", true);
+      add("M60 120h120v120H60z", ".45");
+    }
+    return svg;
   };
 
   const icon = (name) => {
@@ -177,15 +209,6 @@
       const iconWrap = el("span", "tweed-icon-wrap");
       iconWrap.appendChild(icon(action));
       button.appendChild(iconWrap);
-      const count =
-        action === "prompt"
-          ? item.metrics.messages
-          : action === "continue"
-            ? item.metrics.tools
-            : undefined;
-      if (count !== undefined && count > 0) {
-        button.appendChild(el("span", "tweed-count", compact(count)));
-      }
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -236,6 +259,101 @@
     composer.appendChild(textarea);
     composer.appendChild(sendButton);
     card.appendChild(composer);
+  };
+
+  const openSheet = (item) => {
+    document.querySelector(".tweed-sheet-backdrop")?.remove();
+    const backdrop = el("div", "tweed-sheet-backdrop");
+    const sheet = el("div", "tweed-sheet");
+    sheet.addEventListener("click", (event) => event.stopPropagation());
+
+    const head = el("div", "tweed-sheet-head");
+    const who = el("div", "tweed-sheet-who");
+    who.appendChild(el("span", "tweed-sheet-name", item.author.name));
+    who.appendChild(el("span", "tweed-sheet-handle", item.author.handle));
+    const close = el("button", "tweed-sheet-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", () => backdrop.remove());
+    head.append(who, close);
+    sheet.appendChild(head);
+
+    const metaBits = [item.source, item.status];
+    if (item.metrics.model) metaBits.push(item.metrics.model);
+    if (item.metrics.tool) metaBits.push(item.metrics.tool);
+    if (item.directory) metaBits.push(item.directory);
+    sheet.appendChild(el("div", "tweed-sheet-meta", metaBits.join(" · ")));
+    sheet.appendChild(el("div", "tweed-sheet-text", item.text));
+
+    if (item.quote) {
+      const quote = el("div", "tweed-sheet-quote");
+      quote.appendChild(el("div", "tweed-sheet-quote-label", item.quote.label));
+      quote.appendChild(el("div", "tweed-sheet-quote-text", item.quote.text));
+      sheet.appendChild(quote);
+    }
+
+    const actions = el("div", "tweed-sheet-actions");
+    for (const action of item.actions) {
+      const button = el("button", "tweed-sheet-action");
+      button.type = "button";
+      button.dataset.act = action;
+      button.title = ACTION_TITLES[action] || action;
+      button.appendChild(icon(action));
+      button.appendChild(el("span", "", SHEET_LABELS[action] || action));
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (action === "prompt") {
+          const composer = sheet.querySelector(".tweed-composer");
+          composer.hidden = !composer.hidden;
+          if (!composer.hidden) composer.querySelector("textarea").focus();
+          return;
+        }
+        sendAction(sheet, item, action);
+      });
+      actions.appendChild(button);
+    }
+    sheet.appendChild(actions);
+
+    const copy = el(
+      "button",
+      "tweed-sheet-copy",
+      item.source === "pi" ? "Copy pi resume command" : "Copy opencode resume command",
+    );
+    copy.type = "button";
+    copy.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const command =
+        item.source === "pi"
+          ? `pi --session ${item.sessionKey.split(":").pop() ?? item.sessionId}`
+          : `opencode --session ${item.sessionId}`;
+      try {
+        await navigator.clipboard.writeText(command);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = command;
+      }
+    });
+    sheet.appendChild(copy);
+
+    renderComposer(sheet, item);
+    const note = el("div", "tweed-note");
+    note.hidden = true;
+    sheet.appendChild(note);
+
+    backdrop.appendChild(sheet);
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) backdrop.remove();
+    });
+    document.body.appendChild(backdrop);
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        backdrop.remove();
+        document.removeEventListener("keydown", onKey);
+      }
+    };
+    document.addEventListener("keydown", onKey);
   };
 
   const captureTemplate = () => {
@@ -307,9 +425,6 @@
     svg.removeAttribute("data-testid");
     const pi = item.source === "pi";
     svg.style.color = pi ? "rgb(120, 86, 255)" : "rgb(0, 186, 124)";
-    svg.style.filter = pi
-      ? "drop-shadow(0 0 3px rgba(120, 86, 255, 0.45))"
-      : "drop-shadow(0 0 3px rgba(0, 186, 124, 0.45))";
     return svg;
   };
 
@@ -398,21 +513,8 @@
           const path = button.querySelector("svg path");
           if (path) path.setAttribute("d", ICONS.fork);
         }
-        const count =
-          action === "prompt"
-            ? item.metrics.messages
-            : action === "continue"
-              ? item.metrics.tools
-              : undefined;
         const holder = button.querySelector('[data-testid="app-text-transition-container"]');
-        if (holder) {
-          if (count !== undefined && count > 0) {
-            const inner = holder.querySelector("span span") || holder;
-            inner.textContent = compact(count);
-          } else {
-            holder.remove();
-          }
-        }
+        if (holder) holder.remove();
         button.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -427,6 +529,35 @@
         group.appendChild(button);
       }
     }
+
+    const grok = article.querySelector('button[aria-label="Grok actions"]');
+    if (grok) {
+      const old = grok.querySelector("svg");
+      if (old) old.replaceWith(harnessLogo(item.source));
+      else (grok.querySelector("div") ?? grok).appendChild(harnessLogo(item.source));
+      grok.classList.add("tweed-harness-button");
+      grok.setAttribute("aria-label", `${item.source} session`);
+      grok.setAttribute("title", `${item.source} session · ${item.status}`);
+      const logo = grok.querySelector("svg");
+      if (logo) {
+        grok.addEventListener("mouseenter", () => {
+          logo.style.color = "rgb(40, 155, 233)";
+        });
+        grok.addEventListener("mouseleave", () => {
+          logo.style.color = "";
+        });
+      }
+      grok.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openSheet(item);
+      });
+    }
+
+    article.addEventListener("click", (event) => {
+      if (event.target.closest("button, a, textarea, input")) return;
+      openSheet(item);
+    });
 
     article.querySelectorAll("a").forEach((anchor) => {
       anchor.removeAttribute("href");

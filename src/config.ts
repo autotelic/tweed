@@ -11,7 +11,11 @@ export interface TweedConfig {
   /** Cheap model used to write the posts (and the sparks for Inkling). */
   model: string
   /** Which writer turns sparks into posts. */
-  writer: "inkling" | "deepseek"
+  writer: "ollama" | "inkling" | "deepseek"
+  /** Local Ollama endpoint and model. */
+  ollamaBaseUrl: string
+  ollamaModel: string
+  ollamaTimeoutMs: number
   /** Provider whose credentials are read through `pi auth`. */
   provider: string
   /** The Inkling v5 sampler on Tinker. */
@@ -39,7 +43,10 @@ export const DEFAULT_CONFIG: TweedConfig = {
   port: 4747,
   intervalMinutes: 15,
   model: "deepseek-v4.1-flash",
-  writer: "inkling",
+  writer: "ollama",
+  ollamaBaseUrl: "http://127.0.0.1:11434",
+  ollamaModel: "hf.co/osprey6767/tweet-writer-qwen2.5-7b-v5:Q4_K_M",
+  ollamaTimeoutMs: 180_000,
   provider: "opencode-go",
   inklingModelPath:
     "tinker://480f3ca7-0631-533b-9ae8-adc357c500ed:train:0/sampler_weights/unbiased_writer_v5-rest-final",
@@ -70,6 +77,7 @@ const HAND_EDITED: ReadonlyArray<keyof TweedConfig> = [
   "intervalMinutes",
   "model",
   "writer",
+  "ollamaModel",
   "provider",
   "lookbackHours",
   "maxSessions",

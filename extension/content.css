@@ -193,14 +193,6 @@
   display: none;
 }
 
-.tweed-count {
-  margin-left: 2px;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 400;
-  color: var(--tweed-muted);
-}
-
 .tweed-action[data-act="prompt"]:hover { color: var(--tweed-blue); }
 .tweed-action[data-act="continue"]:hover { color: var(--tweed-green); }
 .tweed-action[data-act="approve"]:hover { color: var(--tweed-pink); }
@@ -289,6 +281,188 @@
 
 .tweed-cell[data-pending="1"] {
   opacity: 0.72;
+}
+
+/* ------------------------------------------------------------------- sheet */
+
+.tweed-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8vh 16px;
+  background: rgba(91, 112, 131, 0.4);
+}
+
+.tweed-sheet {
+  width: min(600px, 100%);
+  max-height: 84vh;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--xdm-border, var(--tweed-border));
+  background: var(--xdm-bg-elevated, var(--tweed-bg));
+  color: var(--xdm-text, var(--tweed-text));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  font-family:
+    TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+}
+
+.tweed-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tweed-sheet-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tweed-sheet-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+.tweed-sheet-handle {
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.tweed-sheet-close {
+  appearance: none;
+  border: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--tweed-chip);
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tweed-sheet-close:hover {
+  background: var(--tweed-chip-hover);
+}
+
+.tweed-sheet-meta {
+  margin-top: 8px;
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.tweed-sheet-text {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tweed-sheet-quote {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--xdm-border, var(--tweed-border));
+  border-radius: 14px;
+}
+
+.tweed-sheet-quote-label {
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tweed-sheet-quote-text {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+
+.tweed-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.tweed-sheet-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--xdm-border, var(--tweed-border));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tweed-sheet-action:hover {
+  background: var(--tweed-chip);
+}
+
+.tweed-sheet-action .tweed-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.tweed-sheet-action.tweed-sent {
+  color: var(--tweed-green);
+}
+
+.tweed-sheet-copy {
+  appearance: none;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.tweed-sheet .tweed-composer {
+  padding: 0;
+  margin-top: 12px;
+}
+
+.tweed-sheet .tweed-note {
+  padding: 0;
+  margin-top: 8px;
+}
+
+.tweed-sheet[data-pending="1"] {
+  opacity: 0.72;
+}
+
+.tweed-harness-button:hover > div {
+  color: rgb(40, 155, 233) !important;
+}
+
+.tweed-harness-button:hover svg,
+.tweed-harness-button:hover svg path {
+  color: rgb(40, 155, 233) !important;
+  fill: currentColor !important;
 }
 
 /* -------------------------------------------------------------------- pill */
