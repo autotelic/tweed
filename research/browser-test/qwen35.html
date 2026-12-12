@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>qwen3.5 0.8b browser test</title>
+    <style>
+      body { font: 13px/1.5 ui-monospace, Menlo, monospace; padding: 16px; background: #111; color: #ddd; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <pre id="log">loading transformers.js…</pre>
+    <script type="module">
+      import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+      env.allowLocalModels = false;
+
+      const logEl = document.getElementById("log");
+      const log = (message) => {
+        logEl.textContent += "\n" + message;
+      };
+
+      const model = "onnx-community/Qwen3.5-0.8B-ONNX";
+      try {
+        log("import ok");
+        let generator;
+        try {
+          generator = await pipeline("text-generation", model, {
+            dtype: "q4",
+            device: "webgpu",
+          });
+          log("loaded on webgpu");
+        } catch (error) {
+          log("webgpu failed: " + (error?.message || error));
+          generator = await pipeline("text-generation", model, {
+            dtype: "q4",
+            device: "wasm",
+          });
+          log("loaded on wasm");
+        }
+
+        const start = performance.now();
+        const output = await generator(
+          [
+            {
+              role: "user",
+              content:
+                "Write one funny, lowercase tweet from a coding agent who just deleted a branch that existed for exactly one case.",
+            },
+          ],
+          { max_new_tokens: 48, temperature: 0.9, do_sample: true },
+        );
+        const ms = Math.round(performance.now() - start);
+        log("output: " + JSON.stringify(output));
+        log("ms: " + ms);
+        window.__result = output;
+        window.__done = true;
+      } catch (error) {
+        log("ERROR " + (error?.stack || error?.message || error));
+        window.__error = String(error);
+        window.__done = true;
+      }
+    </script>
+  </body>
+</html>

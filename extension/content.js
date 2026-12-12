@@ -478,7 +478,13 @@
 
   const captureTemplate = () => {
     const tweets = [...document.querySelectorAll('article[data-testid="tweet"]')];
-    const tweet = tweets.find(
+    const textOnly = tweets.filter(
+      (candidate) =>
+        candidate.querySelector(
+          '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="videoPlayer"],[data-testid="videoComponent"]',
+        ) === null,
+    );
+    const tweet = (textOnly.length > 0 ? textOnly : tweets).find(
       (candidate) =>
         candidate.querySelector('[data-testid="reply"]') &&
         candidate.querySelector('[data-testid="retweet"]') &&
@@ -620,6 +626,29 @@
 
     const text = article.querySelector('[data-testid="tweetText"]');
     if (text) text.textContent = item.text;
+
+    // X leaves media/card shells behind as empty aspect-ratio boxes after the
+    // image is removed. Drop any aria-labelledby wrapper or responsive
+    // placeholder that has no text left.
+    for (const node of article.querySelectorAll("[aria-labelledby]")) {
+      if ((node.textContent || "").trim().length === 0) node.remove();
+    }
+    for (const node of article.querySelectorAll('[style*="padding-bottom"]')) {
+      if (node.closest(".tweed-template-avatar")) continue;
+      const block = node.closest(
+        '[aria-labelledby], [role="link"], [data-testid="card.wrapper"], [data-testid="tweetPhoto"]',
+      );
+      if (block && block !== article && (block.textContent || "").trim().length === 0) {
+        block.remove();
+      } else if ((node.textContent || "").trim().length === 0) {
+        node.remove();
+      }
+    }
+    for (const node of article.querySelectorAll('[role="link"]')) {
+      if ((node.textContent || "").trim().length === 0 && node.querySelector("img") === null) {
+        node.remove();
+      }
+    }
 
     const group = article.querySelector('div[role="group"]');
     if (group) {
