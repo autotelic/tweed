@@ -127,6 +127,7 @@ export const startServer = async (cfg: TweedConfig): Promise<Bridge> => {
       }
 
       if (url.pathname === "/api/feed" && request.method === "GET") {
+        console.log(`[tweed] feed request from ${origin ?? "no-origin"}`)
         const feed = (await Effect.runPromise(readFeed(cfg))) ?? emptyFeed(cfg)
         return json(feed, 200, origin)
       }
