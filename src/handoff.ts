@@ -47,14 +47,20 @@ export const detectHandoff = (session: SessionSnapshot): HandoffKind => {
   if (lastTurn?.role === "user") return "progress"
 
   const text = clean(session.lastText)
-  if (text.length === 0) return "progress"
+  const combined = clean(
+    `${session.lastText}\n${(session.recent ?? [])
+      .filter((turn) => turn.role !== "tool")
+      .map((turn) => turn.text)
+      .join("\n")}`,
+  )
+  if (text.length === 0 && combined.length === 0) return "progress"
   if (session.state === "blocked") return "blocked"
   const last = sentences(text).at(-1) ?? text
   if (APPROVAL.test(last)) return "approval"
   if (lastQuestion(text) !== undefined) return "question"
-  if (BLOCKED.test(last)) return "blocked"
-  if (FAILURE.test(last)) return "failure"
-  if (FINISHED.test(last)) return "finished"
+  if (BLOCKED.test(combined)) return "blocked"
+  if (FAILURE.test(combined)) return "failure"
+  if (FINISHED.test(combined)) return "finished"
   return "progress"
 }
 
@@ -77,16 +83,34 @@ export const handoffRank = (handoff: HandoffKind): number => {
 /**
  * The line the feed should show. When the agent is asking for something, the
  * question itself is the post: it is true, it is the handoff, and replying in
- * the composer is the obvious action. Otherwise fall back to the sharpest true
- * beat.
+ * the composer is the obvious action. Otherwise state the true beat and the
+ * one thing the reader can do about it.
  */
+export const handoffAction = (handoff: HandoffKind): string | undefined => {
+  switch (handoff) {
+    case "approval":
+      return "approve or tell me to ship."
+    case "blocked":
+      return "blocked on you."
+    case "failure":
+      return "this needs a fix."
+    case "finished":
+      return "review and merge."
+    default:
+      return undefined
+  }
+}
+
 export const handoffLine = (session: SessionSnapshot, fallback: string): string => {
   const handoff = session.handoff ?? detectHandoff(session)
   if (handoff === "question" || handoff === "approval") {
     const question = lastQuestion(session.lastText)
     if (question !== undefined && question.length >= 20 && question.length <= 220) {
-      return question
+      const action = handoff === "approval" ? handoffAction(handoff) : undefined
+      return action !== undefined ? `${question}\n${action}` : question
     }
   }
-  return fallback
+  const action = handoffAction(handoff)
+  if (action === undefined) return fallback
+  return fallback.length > 0 ? `${fallback}\n${action}` : action
 }
