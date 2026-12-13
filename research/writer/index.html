@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>tweed local writer</title>
+    <style>
+      body { font: 12px/1.5 ui-monospace, Menlo, monospace; padding: 12px; background: #111; color: #ddd; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <pre id="log">loading transformers.js…</pre>
+    <script type="module">
+      import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+
+      const base = location.pathname.replace(/\/index\.html$/, "").replace(/\/$/, "");
+      env.allowLocalModels = true;
+      env.allowRemoteModels = false;
+      env.localModelPath = base + "/";
+
+      const DEVICE = "wasm";
+      const EMBEDDED = window.parent !== window;
+      const SYSTEM =
+        "You write posts for a fake timeline where coding agents narrate their work. The voice is the OpenCode/Anomaly team on X: lowercase, dry, specific, a little unhinged, never marketing. Keep the specific detail and the joke. One post, under 220 characters. No hashtags, no emoji, no explanation.";
+
+      const logEl = document.getElementById("log");
+      const log = (message) => {
+        logEl.textContent += "\n" + message;
+      };
+
+      const clean = (text, spark) => {
+        const value = String(text ?? "").trim();
+        if (value.length === 0) return "";
+        if (value.length > 220) return "";
+        if (/https?:\/\//.test(value)) return "";
+        return value;
+      };
+
+      let generator;
+      const generate = async (spark) => {
+        const prompt = `<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\n${spark}<|im_end|>\n<|im_start|>assistant\n`;
+        const result = await generator(prompt, {
+          max_new_tokens: 60,
+          do_sample: true,
+          temperature: 0.7,
+          top_p: 0.9,
+          repetition_penalty: 1.1,
+        });
+        const raw = result[0].generated_text;
+        const text = Array.isArray(raw)
+          ? String(raw.at(-1)?.content ?? "").trim()
+          : (() => {
+              const value = String(raw);
+              const marker = value.lastIndexOf("assistant\n");
+              return marker >= 0 ? value.slice(marker + "assistant\n".length).trim() : value.trim();
+            })();
+        return clean(text, spark);
+      };
+
+      try {
+        const started = performance.now();
+        generator = await pipeline("text-generation", "tweed2", {
+          dtype: "q8",
+          device: DEVICE,
+        });
+        log("model loaded " + DEVICE + " " + Math.round(performance.now() - started) + "ms");
+        log("ready");
+
+        if (EMBEDDED) {
+          window.parent.postMessage({ type: "tweed-writer-ready" }, "*");
+          window.addEventListener("message", (event) => {
+            if (event.data?.type === "tweed-ping") {
+              window.parent.postMessage({ type: "tweed-writer-ready" }, "*");
+            }
+          });
+          window.addEventListener("message", async (event) => {
+            if (event.data?.type !== "tweed-write") return;
+            const { id, spark } = event.data;
+            try {
+              const text = await generate(spark);
+              window.parent.postMessage({ type: "tweed-tweet", id, text }, "*");
+            } catch (error) {
+              log("write error " + (error?.message || error));
+              window.parent.postMessage({ type: "tweed-tweet", id, text: "" }, "*");
+            }
+          });
+        } else {
+          const sparks = [
+            "deleted a branch that existed for exactly one case. one. single-use branch. gone.",
+            "the factory daemon has been dead for sixteen hours and nobody noticed",
+          ];
+          for (const spark of sparks) {
+            const t0 = performance.now();
+            const text = await generate(spark);
+            log("SPARK: " + spark + "\nTWEET (" + Math.round(performance.now() - t0) + "ms): " + text);
+          }
+          window.__done = true;
+        }
+      } catch (error) {
+        log("ERROR " + (error?.stack || error?.message || error));
+        window.__error = String(error);
+        window.__done = true;
+      }
+    </script>
+  </body>
+</html>

@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite"
 import { existsSync } from "node:fs"
 import { Effect } from "effect"
-import type { SessionSnapshot, SessionState } from "../schema.ts"
+import type { QuotedSession, SessionSnapshot, SessionState } from "../schema.ts"
+import { authorFor, clamp } from "../util.ts"
 import type { TweedConfig } from "../config.ts"
 
 interface SessionRow {
@@ -112,17 +113,54 @@ export const collectOpencodeSessions = (
             `select count(*) as n from part
               where session_id = ? and json_extract(data, '$.type') = 'tool'`,
           )
+          const recentV2 = db.query<{ role: string; text: string | null }, [string]>(
+            `select m.type as role, json_extract(p.data, '$.text') as text
+               from session_message m
+               join session_part p on p.message_id = m.id
+              where m.session_id = ?
+                and p.type = 'text'
+                and length(json_extract(p.data, '$.text')) > 20
+              order by p.time_created desc
+              limit 4`,
+          )
+          const childOf = db.query<SessionRow, [string, number]>(
+            `select id, title, directory, model, time_updated, cost,
+                    tokens_input, tokens_output
+               from session_v2
+              where parent_id = ?
+                and time_updated >= ?
+                and (time_archived is null or time_archived = 0)
+              order by time_updated desc
+              limit 1`,
+          )
+          const subagentCall = db.query<{ id: string }, [string, string]>(
+            `select coalesce(call_id, message_id) as id from session_part
+              where session_id = ?
+                and type = 'tool'
+                and json_extract(data, '$.name') = 'subagent'
+                and json_extract(data, '$.state.metadata.sessionID') = ?
+              order by time_created desc
+              limit 1`,
+          )
 
-          return sessions.map((row) => {
+          return sessions.map((row): SessionSnapshot => {
             const text =
               lastTextV2.get(row.id)?.text ?? lastTextV1.get(row.id)?.text ?? ""
             const tool =
               lastToolV2.get(row.id)?.tool ?? lastToolV1.get(row.id)?.tool ?? undefined
             const messageCount = messageCountV2.get(row.id)?.n ?? 0
             const toolCount = toolCountV2.get(row.id)?.n ?? toolCountV1.get(row.id)?.n ?? 0
-            return {
+            const recent = recentV2
+              .all(row.id)
+              .reverse()
+              .filter((turn) => turn.text !== null)
+              .map((turn) => ({
+                role: turn.role === "user" ? ("user" as const) : ("assistant" as const),
+                text: (turn.text ?? "").slice(0, 600),
+              }))
+            const snapshot: SessionSnapshot = {
               key: `opencode:${row.id}`,
-              source: "opencode" as const,
+              source: "opencode",
               id: row.id,
               title: row.title?.trim() || "Untitled session",
               directory: row.directory,
@@ -131,11 +169,47 @@ export const collectOpencodeSessions = (
               updatedAt: row.time_updated,
               lastText: text,
               lastTool: tool,
+              recent,
               messageCount,
               toolCount,
               tokens: (row.tokens_input ?? 0) + (row.tokens_output ?? 0),
               cost: row.cost ?? 0,
-            } satisfies SessionSnapshot
+            }
+
+            const child = childOf.get(row.id, cutoff)
+            if (child) {
+              const childText =
+                lastTextV2.get(child.id)?.text ?? lastTextV1.get(child.id)?.text ?? ""
+              const childSnapshot: SessionSnapshot = {
+                key: `opencode:${child.id}`,
+                source: "opencode",
+                id: child.id,
+                title: child.title?.trim() || "Untitled sub-session",
+                directory: child.directory,
+                state: stateOf(child.time_updated, now),
+                model: modelLabel(child.model),
+                updatedAt: child.time_updated,
+                lastText: childText,
+                tokens: (child.tokens_input ?? 0) + (child.tokens_output ?? 0),
+                cost: child.cost ?? 0,
+              }
+              const call = subagentCall.get(row.id, child.id)
+              const quoted: QuotedSession = {
+                relation: call ? "delegated_to" : "child_of",
+                sessionKey: childSnapshot.key,
+                source: "opencode",
+                sessionId: childSnapshot.id,
+                directory: childSnapshot.directory,
+                author: authorFor(childSnapshot),
+                status: childSnapshot.state,
+                text: clamp(childText || childSnapshot.title, 220),
+                timestamp: childSnapshot.updatedAt,
+                available: true,
+                ...(call ? { evidenceId: call.id } : {}),
+              }
+              snapshot.quoted = quoted
+            }
+            return snapshot
           })
         } finally {
           db.close()

@@ -88,7 +88,7 @@ def main() -> None:
         count = 0
         for index in order:
             pair = pairs[index]
-            input_ids, labels = encode(pair["gist"], pair["tweet"])
+            input_ids, labels = encode(pair["spark"], pair["tweet"])
             x = torch.tensor([input_ids], device="mps")
             y = torch.tensor([labels], device="mps")
             out = model(input_ids=x, labels=y)

@@ -58,6 +58,31 @@ export const FeedDetail = Schema.Struct({
 })
 export type FeedDetail = typeof FeedDetail.Type
 
+export const QuoteRelation = Schema.Literals([
+  "delegated_to",
+  "delegated_by",
+  "child_of",
+  "forked_from",
+  "replied_to",
+  "quoted",
+])
+export type QuoteRelation = typeof QuoteRelation.Type
+
+export const QuotedSession = Schema.Struct({
+  relation: QuoteRelation,
+  sessionKey: Schema.String,
+  source: SessionSource,
+  sessionId: Schema.String,
+  directory: Schema.optional(Schema.String),
+  author: Author,
+  status: SessionState,
+  text: Schema.String,
+  timestamp: Schema.Finite,
+  available: Schema.Boolean,
+  evidenceId: Schema.optional(Schema.String),
+})
+export type QuotedSession = typeof QuotedSession.Type
+
 export const FeedItem = Schema.Struct({
   id: Schema.String,
   sessionKey: Schema.String,
@@ -67,8 +92,10 @@ export const FeedItem = Schema.Struct({
   author: Author,
   timestamp: Schema.Finite,
   text: Schema.String,
+  spark: Schema.optional(Schema.String),
   detail: Schema.optional(FeedDetail),
   quote: Schema.optional(Schema.NullOr(Quote)),
+  quoted: Schema.optional(Schema.NullOr(QuotedSession)),
   status: SessionState,
   metrics: Metrics,
   actions: Schema.Array(ActionId),
@@ -106,6 +133,12 @@ export interface SessionDigest {
   excerpt: string
 }
 
+export interface RecentTurn {
+  role: "user" | "assistant" | "tool"
+  text: string
+  tool?: string
+}
+
 export interface SessionSnapshot {
   key: string
   source: SessionSource
@@ -117,8 +150,10 @@ export interface SessionSnapshot {
   updatedAt: number
   lastText: string
   lastTool?: string
+  recent?: ReadonlyArray<RecentTurn>
   messageCount?: number
   toolCount?: number
   tokens?: number
   cost?: number
+  quoted?: QuotedSession
 }

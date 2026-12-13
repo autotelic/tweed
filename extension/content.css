@@ -146,6 +146,93 @@
   overflow-wrap: anywhere;
 }
 
+.tweed-quoted {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--xdm-border, var(--tweed-border));
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.tweed-quoted[data-unavailable="1"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tweed-quoted-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tweed-quoted-avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tweed-hue, 210) 72% 55%),
+    hsl(calc(var(--tweed-hue, 210) + 42) 76% 43%)
+  );
+}
+
+.tweed-quoted-ident {
+  min-width: 0;
+}
+
+.tweed-quoted-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tweed-quoted-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tweed-quoted-handle {
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tweed-quoted-relation {
+  color: var(--xdm-text-secondary, var(--tweed-muted));
+  font-size: 11px;
+  line-height: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.tweed-quoted-text {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tweed-quoted-missing {
+  margin-top: 6px;
+  color: var(--tweed-muted);
+  font-size: 11px;
+}
+
 .tweed-actions {
   display: flex;
   align-items: center;
@@ -333,9 +420,24 @@
 
 .tweed-sheet-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+}
+
+.tweed-sheet-avatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tweed-hue, 210) 72% 55%),
+    hsl(calc(var(--tweed-hue, 210) + 42) 76% 43%)
+  );
 }
 
 .tweed-sheet-who {

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
-import type { SessionSnapshot, SessionState } from "../schema.ts"
+import type { RecentTurn, SessionSnapshot, SessionState } from "../schema.ts"
 import type { TweedConfig } from "../config.ts"
 
 interface IntercomRow {
@@ -19,6 +19,7 @@ interface ParsedTranscript {
   updatedAt: number
   messageCount: number
   toolCount: number
+  recent: RecentTurn[]
   directory?: string
 }
 
@@ -127,6 +128,11 @@ const parseTranscript = (path: string): ParsedTranscript => {
   let messageCount = 0
   let toolCount = 0
   let directory: string | undefined
+  const recent: RecentTurn[] = []
+  const pushTurn = (turn: RecentTurn) => {
+    recent.push(turn)
+    if (recent.length > 4) recent.shift()
+  }
 
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (line.trim().length === 0) continue
@@ -156,24 +162,49 @@ const parseTranscript = (path: string): ParsedTranscript => {
       const first = parts.find((p) => p.type === "text" && p.text?.trim())
       if (first !== undefined) title = String(first.text).trim()
     }
+    if (msg.role === "user") {
+      const first = parts.find((p) => p.type === "text" && p.text?.trim())
+      if (first !== undefined) {
+        pushTurn({ role: "user", text: String(first.text).slice(0, 600) })
+      }
+    }
     if (msg.role === "assistant") {
       for (const part of parts) {
         if (part.type === "toolCall") {
           toolCount += 1
-          if (typeof part.name === "string") lastTool = part.name
+          if (typeof part.name === "string") {
+            lastTool = part.name
+            pushTurn({ role: "tool", text: part.name, tool: part.name })
+          }
         }
-        if (part.type === "text" && part.text?.trim()) lastText = part.text
+        if (part.type === "text" && part.text?.trim()) {
+          lastText = part.text
+          pushTurn({ role: "assistant", text: String(part.text).slice(0, 600) })
+        }
+      }
+    }
+    if (msg.role === "toolResult") {
+      const first = parts.find((p) => p.type === "text" && p.text?.trim())
+      if (first !== undefined) {
+        pushTurn({ role: "tool", text: String(first.text).slice(0, 400) })
       }
     }
   }
 
+  const directoryName = directory?.split("/").filter(Boolean).pop()
+  const cleanTitle =
+    title.length > 0 && !/^https?:\/\//i.test(title) && title.length <= 120
+      ? title
+      : directoryName ?? "Untitled session"
+
   const parsed: ParsedTranscript = {
-    title: title.slice(0, 160) || "Untitled session",
+    title: cleanTitle.slice(0, 160) || "Untitled session",
     lastText: lastText.trim(),
     lastTool,
     updatedAt,
     messageCount,
     toolCount,
+    recent,
     directory,
   }
   transcriptCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, parsed })
@@ -209,6 +240,7 @@ export const collectPiSessions = (
         lastTool: parsed?.lastTool,
         messageCount: parsed?.messageCount,
         toolCount: parsed?.toolCount,
+        recent: parsed?.recent,
       })
     }
     return sessions

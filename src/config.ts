@@ -10,8 +10,11 @@ export interface TweedConfig {
   intervalMinutes: number
   /** Cheap model used to write the posts (and the sparks for Inkling). */
   model: string
-  /** Which writer turns sparks into posts. */
-  writer: "ollama" | "inkling" | "deepseek"
+  /** Which writer turns sparks into posts. `spark` posts the spark as-is. */
+  writer: "spark" | "ollama" | "inkling" | "deepseek"
+  /** Which model turns the last turns into a spark. */
+  sparkWriter: "ollama" | "deepseek"
+  sparkModel: string
   /** Local Ollama endpoint and model. */
   ollamaBaseUrl: string
   ollamaModel: string
@@ -44,7 +47,9 @@ export const DEFAULT_CONFIG: TweedConfig = {
   port: 4747,
   intervalMinutes: 15,
   model: "deepseek-v4.1-flash",
-  writer: "ollama",
+  writer: "spark",
+  sparkWriter: "ollama",
+  sparkModel: "qwen3:4b",
   ollamaBaseUrl: "http://127.0.0.1:11434",
   ollamaModel: "hf.co/osprey6767/tweet-writer-qwen2.5-7b-v5:Q4_K_M",
   ollamaTimeoutMs: 180_000,
@@ -79,6 +84,8 @@ const HAND_EDITED: ReadonlyArray<keyof TweedConfig> = [
   "intervalMinutes",
   "model",
   "writer",
+  "sparkWriter",
+  "sparkModel",
   "ollamaModel",
   "provider",
   "lookbackHours",

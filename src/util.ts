@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { basename } from "node:path"
 import type { Author, SessionSnapshot } from "./schema.ts"
 
 export const hash = (input: string): string =>
@@ -7,17 +6,69 @@ export const hash = (input: string): string =>
 
 export const hueFor = (input: string): number => parseInt(hash(input).slice(0, 6), 16) % 360
 
-export const shortId = (id: string): string => id.replace(/^ses_/, "").slice(0, 8)
+const ADJECTIVES = [
+  "feral",
+  "haunted",
+  "sleepy",
+  "petty",
+  "cosmic",
+  "soggy",
+  "lawful",
+  "cursed",
+  "gentle",
+  "rogue",
+  "damp",
+  "blazing",
+  "tidy",
+  "brave",
+  "unhinged",
+  "polite",
+  "anxious",
+  "smug",
+  "lucid",
+  "nimble",
+  "salty",
+  "stoic",
+]
 
-/** The session's own id, without the `pi:` / `opencode:` key prefix. */
-export const keySuffix = (key: string): string => key.slice(key.indexOf(":") + 1)
+const NOUNS = [
+  "gremlin",
+  "custodian",
+  "intern",
+  "wizard",
+  "raccoon",
+  "goblin",
+  "moth",
+  "badger",
+  "cryptid",
+  "clerk",
+  "oracle",
+  "menace",
+  "pigeon",
+  "ferret",
+  "swamp",
+  "ghost",
+  "accountant",
+  "gardener",
+  "mechanic",
+  "archivist",
+  "possum",
+  "heron",
+]
 
-/** `pi · shakti-perms` / `opencode · tackle-factory` */
+const titleCase = (word: string): string =>
+  word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1)
+
+/** A deliberately unserious persona derived from the session. */
 export const authorFor = (session: SessionSnapshot): Author => {
-  const project = basename(session.directory) || "workspace"
-  const name = session.source === "pi" ? `pi · ${project}` : `opencode · ${project}`
-  const handle = `@${session.source === "pi" ? "pi" : "oc"}_${shortId(keySuffix(session.key))}`
-  return { name, handle, hue: hueFor(session.key) }
+  const digest = hash(session.key)
+  const adjective = ADJECTIVES[parseInt(digest.slice(0, 2), 16) % ADJECTIVES.length]!
+  const noun = NOUNS[parseInt(digest.slice(2, 4), 16) % NOUNS.length]!
+  return {
+    name: `${titleCase(adjective)} ${titleCase(noun)}`,
+    handle: `@${adjective}_${noun}`,
+    hue: hueFor(session.key),
+  }
 }
 
 export const clamp = (text: string, max: number): string => {

@@ -3,7 +3,10 @@
   "name": "tweed",
   "version": "0.1.0",
   "description": "Your local pi and opencode sessions, rewritten as tweets and injected into x.com.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "offscreen"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; frame-src http://127.0.0.1:4747;"
+  },
   "host_permissions": [
     "http://127.0.0.1:4747/*",
     "https://x.com/*",

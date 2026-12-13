@@ -9,7 +9,16 @@ import type {
 } from "./schema.ts"
 import { collectSessions } from "./state/collect.ts"
 import { complete } from "./llm.ts"
-import { makeSparks, writeWithInkling, writeWithOllama } from "./writer.ts"
+import {
+  beatScore,
+  bestBeat,
+  makeSparks,
+  writeSparksWithOllama,
+  writeWithInkling,
+  writeWithOllama,
+  type Spark,
+  type SparkDigest,
+} from "./writer.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -92,7 +101,7 @@ const fallbackPost = (session: SessionSnapshot): GeneratedPost => ({
       : null,
 })
 
-const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
+const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): FeedItem => ({
   id: `tw_${hash(`${session.key}:${post.text}`).slice(0, 12)}`,
   sessionKey: session.key,
   source: session.source,
@@ -101,12 +110,14 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
   author: authorFor(session),
   timestamp: session.updatedAt,
   text: clamp(post.text, 240),
+  ...(spark ? { spark } : {}),
   detail: {
     title: clamp(session.title, 400),
     lastText: clamp(session.lastText, 3000),
     lastTool: session.lastTool,
   },
   quote: post.quote ?? null,
+  quoted: session.quoted ?? null,
   status: session.state,
   metrics: {
     model: session.model,
@@ -121,7 +132,19 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost): FeedItem => ({
 
 export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
   Effect.gen(function* () {
-    const { sessions, warnings } = yield* collectSessions(cfg)
+    const { sessions: collected, warnings } = yield* collectSessions(cfg)
+    const sourceText = (session: SessionSnapshot): string =>
+      `${(session.recent ?? [])
+        .filter((turn) => turn.role !== "tool")
+        .map((turn) => turn.text)
+        .join("\n")}\n${session.lastText}`
+    // Do not post a session with nothing concrete in it. A boring status update
+    // is worse than an empty slot, and the feed can fill in on the next pass.
+    const withMaterial = collected.filter((session) => {
+      const beat = bestBeat(sourceText(session))
+      return beat.length > 0 && beatScore(beat) >= 3
+    })
+    const sessions = withMaterial.length > 0 ? withMaterial : collected
     const startedAt = Date.now()
 
     if (sessions.length === 0) {
@@ -145,14 +168,48 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
         state: digest.state,
         lastTool: digest.lastTool,
         excerpt: digest.excerpt,
+        recent: session.recent,
       }
     })
+    const sparkFor = (
+      config: TweedConfig,
+      digests: ReadonlyArray<SparkDigest>,
+    ): Effect.Effect<ReadonlyArray<Spark>, import("./llm.ts").LlmError | import("./writer.ts").WriterError> =>
+      config.sparkWriter === "ollama"
+        ? writeSparksWithOllama(config, digests)
+        : makeSparks(config, digests)
     let writerName = cfg.model
     const generationWarnings = [...warnings]
     let items: FeedItem[] | undefined
 
+    if (cfg.writer === "spark") {
+      const sparksResult = yield* Effect.result(sparkFor(cfg, sparkDigests))
+      if (Result.isFailure(sparksResult)) {
+        generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
+      } else {
+        const sparkByKey = new Map(sparksResult.success.map((spark) => [spark.key, spark]))
+        const ordered = sessions.map((session) => {
+          const spark = sparkByKey.get(session.key)
+          return (
+            spark ?? {
+              key: session.key,
+              spark: clamp(`${session.title}. ${session.lastText}`, 140),
+            }
+          )
+        })
+        items = sessions.map((session, index) =>
+          toItem(session, {
+            key: session.key,
+            text: ordered[index]?.spark || fallbackPost(session).text,
+            quote: null,
+          }),
+        )
+        writerName = `spark:${cfg.sparkModel}`
+      }
+    }
+
     if (cfg.writer === "ollama") {
-      const sparksResult = yield* Effect.result(makeSparks(cfg, sparkDigests))
+      const sparksResult = yield* Effect.result(sparkFor(cfg, sparkDigests))
       if (Result.isFailure(sparksResult)) {
         generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
       } else {
@@ -185,7 +242,7 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
                 ordered[index]?.spark ||
                 fallbackPost(session).text,
               quote: null,
-            }),
+            }, ordered[index]?.spark),
           )
           writerName = `ollama:${cfg.ollamaModel.split("/").pop() ?? cfg.ollamaModel}`
         } else {
@@ -202,7 +259,7 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
       if (!hasTinkerKey) {
         generationWarnings.push("inkling: TINKER_API_KEY not set in ~/.tweed/env")
       } else {
-        const sparksResult = yield* Effect.result(makeSparks(cfg, sparkDigests))
+        const sparksResult = yield* Effect.result(sparkFor(cfg, sparkDigests))
         if (Result.isFailure(sparksResult)) {
           generationWarnings.push(`sparks: ${sparksResult.failure.message}`)
         } else {
@@ -225,7 +282,7 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
                 key: session.key,
                 text: tweetsResult.success[index] || fallbackPost(session).text,
                 quote: null,
-              }),
+              }, ordered[index]?.spark),
             )
             writerName = "inkling-2-mini-tweet-v5"
           } else {

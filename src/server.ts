@@ -43,6 +43,54 @@ const emptyFeed = (cfg: TweedConfig): Feed => ({
   warnings: ["no feed generated yet"],
 })
 
+const WRITER_ROOT = join(process.cwd(), "research", "writer")
+
+const contentType = (path: string): string => {
+  if (path.endsWith(".html")) return "text/html; charset=utf-8"
+  if (path.endsWith(".js")) return "text/javascript; charset=utf-8"
+  if (path.endsWith(".json")) return "application/json; charset=utf-8"
+  if (path.endsWith(".wasm")) return "application/wasm"
+  if (path.endsWith(".onnx")) return "application/octet-stream"
+  if (path.endsWith(".jinja") || path.endsWith(".txt")) return "text/plain; charset=utf-8"
+  return "application/octet-stream"
+}
+
+const serveWriter = async (request: Request, url: URL): Promise<Response> => {
+  let rel = decodeURIComponent(url.pathname.slice("/writer".length)).replace(/^\/+/, "")
+  if (rel.length === 0 || rel.endsWith("/")) rel += "index.html"
+  const path = join(WRITER_ROOT, rel)
+  if (!path.startsWith(WRITER_ROOT)) return new Response("not found", { status: 404 })
+  const file = Bun.file(path)
+  if (!(await file.exists())) return new Response("not found", { status: 404 })
+
+  const headers: Record<string, string> = {
+    "Content-Type": contentType(path),
+    "Cache-Control": "no-store",
+    "Accept-Ranges": "bytes",
+  }
+  const range = request.headers.get("range")
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0
+      const end = match[2] ? Number(match[2]) : file.size - 1
+      if (start >= 0 && end >= start && start < file.size) {
+        return new Response(file.slice(start, end + 1), {
+          status: 206,
+          headers: {
+            ...headers,
+            "Content-Range": `bytes ${start}-${end}/${file.size}`,
+            "Content-Length": String(end - start + 1),
+          },
+        })
+      }
+    }
+  }
+  return new Response(file, {
+    headers: { ...headers, "Content-Length": String(file.size) },
+  })
+}
+
 export interface Bridge {
   readonly server: ReturnType<typeof Bun.serve>
   readonly stop: () => void
@@ -103,6 +151,10 @@ export const startServer = async (cfg: TweedConfig): Promise<Bridge> => {
     async fetch(request) {
       const url = new URL(request.url)
       const origin = ALLOWED_ORIGIN(request.headers.get("origin"))
+
+      if (url.pathname === "/writer" || url.pathname.startsWith("/writer/")) {
+        return serveWriter(request, url)
+      }
 
       if (request.method === "OPTIONS") {
         return new Response(null, {

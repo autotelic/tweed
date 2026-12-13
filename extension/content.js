@@ -29,6 +29,7 @@
     interactions: {},
     byId: new Map(),
     theme: null,
+    cachedFeed: false,
   };
 
   const send = (message) =>
@@ -199,6 +200,128 @@
     return (project[0] || "?").toUpperCase();
   };
 
+  const AVATAR_EMOJI = [
+    "🦀",
+    "🐸",
+    "👾",
+    "🧠",
+    "🐀",
+    "🦉",
+    "🐙",
+    "🤖",
+    "🦆",
+    "🐈",
+    "🫠",
+    "🧌",
+    "🐡",
+    "🦭",
+    "🍄",
+    "🪱",
+    "🧃",
+    "🛸",
+    "🦎",
+    "🐝",
+    "🦩",
+    "🦔",
+  ];
+
+  const stringHash = (text) => {
+    let value = 0;
+    for (const char of text) value = (value * 31 + char.charCodeAt(0)) | 0;
+    return Math.abs(value);
+  };
+
+  const avatarEmoji = (item) =>
+    AVATAR_EMOJI[stringHash(item.sessionKey) % AVATAR_EMOJI.length];
+
+  const RELATION_LABEL = {
+    delegated_to: "delegated to",
+    delegated_by: "delegated by",
+    child_of: "child of",
+    forked_from: "forked from",
+    replied_to: "replying to",
+    quoted: "quoted",
+  };
+
+  const renderQuoted = (quoted) => {
+    const block = el("div", "tweed-quoted");
+    if (!quoted.available) block.dataset.unavailable = "1";
+
+    const head = el("div", "tweed-quoted-head");
+    const avatar = el("div", "tweed-quoted-avatar", avatarEmoji(quoted));
+    avatar.style.setProperty("--tweed-hue", String(quoted.author.hue));
+    const ident = el("div", "tweed-quoted-ident");
+    const line = el("div", "tweed-quoted-line");
+    line.appendChild(el("span", "tweed-quoted-name", quoted.author.name));
+    line.appendChild(el("span", "tweed-quoted-handle", quoted.author.handle));
+    ident.appendChild(line);
+    ident.appendChild(
+      el(
+        "div",
+        "tweed-quoted-relation",
+        RELATION_LABEL[quoted.relation] ?? quoted.relation,
+      ),
+    );
+    head.append(avatar, ident);
+
+    block.appendChild(head);
+    block.appendChild(el("div", "tweed-quoted-text", quoted.text));
+    if (!quoted.available) {
+      block.appendChild(el("div", "tweed-quoted-missing", "quoted session unavailable"));
+    }
+    block.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (quoted.available) openQuotedSheet(quoted);
+    });
+    return block;
+  };
+
+  const openQuotedSheet = (quoted) => {
+    document.querySelector(".tweed-sheet-backdrop")?.remove();
+    const backdrop = el("div", "tweed-sheet-backdrop");
+    const sheet = el("div", "tweed-sheet");
+    sheet.addEventListener("click", (event) => event.stopPropagation());
+
+    const head = el("div", "tweed-sheet-head");
+    const avatar = el("div", "tweed-sheet-avatar", avatarEmoji(quoted));
+    avatar.style.setProperty("--tweed-hue", String(quoted.author.hue));
+    const who = el("div", "tweed-sheet-who");
+    who.appendChild(el("span", "tweed-sheet-name", quoted.author.name));
+    who.appendChild(el("span", "tweed-sheet-handle", quoted.author.handle));
+    const close = el("button", "tweed-sheet-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", () => backdrop.remove());
+    head.append(avatar, who, close);
+    sheet.appendChild(head);
+
+    sheet.appendChild(
+      el(
+        "div",
+        "tweed-sheet-meta",
+        `${RELATION_LABEL[quoted.relation] ?? quoted.relation} · ${quoted.status} · ${quoted.sessionKey}`,
+      ),
+    );
+    sheet.appendChild(el("div", "tweed-sheet-text", quoted.text));
+    if (!quoted.available) {
+      sheet.appendChild(el("div", "tweed-quoted-missing", "quoted session unavailable"));
+    }
+
+    backdrop.appendChild(sheet);
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) backdrop.remove();
+    });
+    document.body.appendChild(backdrop);
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        backdrop.remove();
+        document.removeEventListener("keydown", onKey);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+  };
+
   const ACTION_TITLES = {
     prompt: "Reply — send a prompt to this session",
     continue: "Repost — tell the session to keep going",
@@ -354,6 +477,8 @@
     sheet.addEventListener("click", (event) => event.stopPropagation());
 
     const head = el("div", "tweed-sheet-head");
+    const sheetAvatar = el("div", "tweed-sheet-avatar", avatarEmoji(item));
+    sheetAvatar.style.setProperty("--tweed-hue", String(item.author.hue));
     const who = el("div", "tweed-sheet-who");
     who.appendChild(el("span", "tweed-sheet-name", item.author.name));
     who.appendChild(el("span", "tweed-sheet-handle", item.author.handle));
@@ -361,7 +486,7 @@
     close.type = "button";
     close.setAttribute("aria-label", "Close");
     close.addEventListener("click", () => backdrop.remove());
-    head.append(who, close);
+    head.append(sheetAvatar, who, close);
     sheet.appendChild(head);
 
     const metaBits = [item.source, item.status];
@@ -386,6 +511,10 @@
           el("div", "tweed-sheet-section-text tweed-sheet-mono", item.detail.lastTool),
         );
       }
+    }
+    if (item.quoted) {
+      sheet.appendChild(el("div", "tweed-sheet-section-label", "quoted session"));
+      sheet.appendChild(renderQuoted(item.quoted));
     }
 
     if (item.quote) {
@@ -585,8 +714,8 @@
     if (avatarBox) {
       avatarBox.replaceChildren();
       const avatar = el("div", "tweed-template-avatar");
-      avatar.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
-      avatar.textContent = projectInitial(item.author.name);
+      avatar.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
+      avatar.textContent = avatarEmoji(item);
       avatarBox.appendChild(avatar);
     }
 
@@ -630,7 +759,13 @@
     }
 
     const text = article.querySelector('[data-testid="tweetText"]');
-    if (text) text.textContent = item.text;
+    if (text) {
+      text.dataset.tweedText = "1";
+      text.textContent = item.text;
+      if (item.quoted && text.parentElement) {
+        text.parentElement.insertBefore(renderQuoted(item.quoted), text.nextSibling);
+      }
+    }
 
     // X leaves media/card shells behind as empty aspect-ratio boxes after the
     // image is removed. Drop any aria-labelledby wrapper or responsive
@@ -776,7 +911,7 @@
     const head = el("div", "tweed-head");
     const avatar = el("div", "tweed-avatar");
     avatar.style.setProperty("--tweed-hue", String(item.author.hue));
-    avatar.textContent = projectInitial(item.author.name);
+    avatar.textContent = avatarEmoji(item);
     head.appendChild(avatar);
 
     const ident = el("div", "tweed-ident");
@@ -793,6 +928,7 @@
     card.appendChild(head);
 
     card.appendChild(el("div", "tweed-body", item.text));
+    if (item.quoted) card.appendChild(renderQuoted(item.quoted));
 
     if (item.quote) {
       const quote = el("div", "tweed-quote");
@@ -827,6 +963,31 @@
     }
     state.index = 0;
     state.scanned = 0;
+  };
+
+  const rewriteCards = () => {
+    if (state.cachedFeed) return;
+    for (const cell of document.querySelectorAll(".tweed-cell")) {
+      if (cell.dataset.tweedRewritten === "1") continue;
+      const item = state.byId.get(cell.dataset.tweedId);
+      if (!item?.spark) continue;
+      cell.dataset.tweedRewritten = "1";
+      send({ type: "tweed:write", spark: item.spark }).then((response) => {
+        // Writer not loaded yet: leave the bridge text and let a later scan
+        // retry. A ready writer that returns empty declined the output.
+        if (!response?.ok || response.ready === false) {
+          delete cell.dataset.tweedRewritten;
+          return;
+        }
+        const text =
+          typeof response.text === "string" ? response.text.trim() : "";
+        if (!text || text.length > 220 || /https?:\/\//.test(text)) return;
+        item.text = text;
+        const target =
+          cell.querySelector("[data-tweed-text]") ?? cell.querySelector(".tweed-body");
+        if (target) target.textContent = text;
+      });
+    }
   };
 
   const scan = () => {
@@ -871,6 +1032,7 @@
         cell.dataset.tweedItem = item.id;
         cell.appendChild(renderCard(item));
       }
+      rewriteCards();
     } finally {
       state.scanning = false;
     }
@@ -884,10 +1046,7 @@
 
   /* ---------------------------------------------------------------- loading */
 
-  const loadFeed = async () => {
-    const response = await send({ type: "tweed:feed" });
-    if (!response?.ok) return;
-    const feed = response.feed;
+  const applyFeed = (feed) => {
     const changed = feed.generatedAt !== state.generatedAt;
     state.feed = feed;
     state.generatedAt = feed.generatedAt;
@@ -899,6 +1058,27 @@
     scan();
     applyAllInteractions();
   };
+
+  const loadFeed = async () => {
+    const response = await send({ type: "tweed:feed" });
+    if (!response?.ok) return;
+    if (response.cached) {
+      // Show cached cards instantly, but let the fresh push upgrade the text.
+      state.cachedFeed = true;
+      setTimeout(() => {
+        state.cachedFeed = false;
+        rewriteCards();
+      }, 8000);
+    }
+    applyFeed(response.feed);
+  };
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "tweed:feed-updated") return;
+    if (!state.onHome || !message.feed) return;
+    state.cachedFeed = false;
+    applyFeed(message.feed);
+  });
 
   /* ---------------------------------------------------------------- routing */
 

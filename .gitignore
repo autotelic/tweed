@@ -15,3 +15,5 @@ research/model/
 research/model-smol/
 research/model-smol-sparks/
 research/.venv/
+research/writer/*/onnx/
+research/browser-runtime/*/onnx/

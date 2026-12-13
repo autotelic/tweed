@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { Effect, Result } from "effect"
 import { readSecrets, type TweedConfig } from "./config.ts"
 import { complete, LlmError } from "./llm.ts"
+import type { RecentTurn } from "./schema.ts"
 
 export interface Spark {
   key: string
@@ -23,6 +24,7 @@ export interface SparkDigest {
   state: string
   lastTool?: string
   excerpt: string
+  recent?: ReadonlyArray<RecentTurn>
 }
 
 const SPARK_SYSTEM = `You write sparks for a tweet writer. A spark is 8-18 words. The voice is the OpenCode/Anomaly team on X: lowercase, dry, specific, a little unhinged, never marketing.
@@ -39,23 +41,117 @@ lock pid was stale, daemon dead for 16 hours. that's not a problem, that's a sym
 Return strict JSON with no markdown:
 {"sparks":[{"key":"...","spark":"..."}]}`
 
+const CODE_LIKE =
+  /```|`|\b(?:select|alter|insert|update|delete|create|drop)\s+\w+|\)\;|\{\s*"|\b(?:const|let|var|function|import|export)\s+|~\/|::|=>|\b(?:imported from|is undefined|undefined|boolean)\b|(?:~\/|\/Users\/|\/tmp\/|\/private\/)|\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|py|rs|go|toml|ya?ml|sql|sh)\b|\b(?:github|linear|slack):[a-z]+:|\b[A-Za-z0-9_-]{24,}\b/i;
+
+const STOP = new Set([
+  "the", "and", "that", "this", "with", "from", "have", "has", "had", "were", "was",
+  "will", "would", "could", "should", "then", "than", "there", "their", "them", "they",
+  "into", "over", "under", "about", "after", "before", "because", "while", "where",
+  "which", "what", "when", "your", "yours", "here", "just", "only", "also", "very",
+  "really", "still", "even", "more", "most", "some", "such", "like", "make", "made",
+]);
+
+const contentTerms = (text: string): Set<string> =>
+  new Set(
+    (text.toLowerCase().match(/[a-z0-9_]{4,}/g) ?? []).filter((word) => !STOP.has(word)),
+  );
+
+/** A post must reuse the session's real nouns/numbers, not invent metaphors. */
+const grounded = (post: string, source: string): boolean => {
+  const sourceTerms = contentTerms(source);
+  const postTerms = contentTerms(post);
+  let hits = 0;
+  for (const term of postTerms) if (sourceTerms.has(term)) hits += 1;
+  if (hits >= 2) return true;
+  const numbers = post.match(/\d[\w.%]*/g) ?? [];
+  return numbers.some((value) => source.includes(value));
+};
+
+const JARGON =
+  /\b(?:architecture|implementation|configuration|environment|resource|primitives?|isolation|concurrent|workstream|provider|plane|layer|invariant|semantics|abstraction|separation)\b/gi;
+
+const sparkIsUsable = (text: string, source = ""): boolean => {
+  if (text.length < 20) return false;
+  if (CODE_LIKE.test(text)) return false;
+  if (/https?:\/\//.test(text)) return false;
+  if (/#{1,6}\s|\*\*/.test(text)) return false;
+  if (/[=:+]$/.test(text)) return false;
+  if (/\b(?:on|in|with|to|of|for|and|but|or|the|a|an|is|was)$/i.test(text)) return false;
+  if (/^[a-z_]+(?:_[a-z_]+)+$/i.test(text)) return false;
+  if ((text.match(JARGON)?.length ?? 0) >= 2 && !/\d/.test(text)) return false;
+  const sentences = text.split(/[.!?]+/).filter((part) => part.trim().length > 0).length;
+  if (sentences > 3) return false;
+  if (source.length > 0 && !grounded(text, source)) return false;
+  return true;
+};
+
+const stripNoise = (raw: string): string =>
+  raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/\*\*|__/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^(?:what i (?:found|changed|did)|summary|short version|tl;?dr)\s*[:—–-]?\s*/gim, "")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z?\b/g, " ")
+    .replace(/\b(?:github|linear|slack):\S+/gi, " ")
+    .replace(/(?:~\/|\/Users\/|\/private\/|\/tmp\/)\S+/g, " ")
+    .replace(/\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|py|rs|go|toml|ya?ml|sql|sh)\b/g, " ")
+    .replace(/\(\s*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export const beatScore = (part: string): number => {
+  let score = 0;
+  score += 2 * (part.match(/\b\d[\w.%]*/g)?.length ?? 0);
+  score += 2 * (part.match(/\b[A-Z][A-Za-z0-9_]{2,}\b/g)?.length ?? 0);
+  score += 3 * (part.match(/\b(?:not|but|instead|only|never|still|yet|except|wrong|actually|careful|mistake)\b/gi)?.length ?? 0);
+  score += 2 * (part.match(/\b(?:broke|broken|fail|failed|dead|kill|clobber|danger|secret|token|leak|crash|blocked|stuck|panic|exposed)\b/gi)?.length ?? 0);
+  if (part.length >= 40 && part.length <= 160) score += 2;
+  score -= 3 * (part.match(JARGON)?.length ?? 0);
+  return score;
+};
+
+/** Pick the most post-worthy true sentence when the model output is unusable. */
+export const bestBeat = (raw: string): string => {
+  const parts = stripNoise(raw)
+    .split(/(?<=[.!?])\s+|\s+[—–]\s+|\s*;\s*/)
+    .map((part) => part.replace(/^[\s\-•*:]+|[\s\-•*:]+$/g, "").trim())
+    .filter((part) => part.length >= 20 && part.length <= 220 && !CODE_LIKE.test(part));
+  let best = "";
+  let bestScore = -Infinity;
+  for (const part of parts) {
+    const score = beatScore(part);
+    if (score > bestScore) {
+      bestScore = score;
+      best = part;
+    }
+  }
+  return best;
+};
+
 const cleanSpark = (raw: string): string => {
   let text = raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*|__/g, "")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/^["“]|["”]$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  text = text.replace(/^spark\s*:\s*/i, "").trim();
-  const words = text.split(" ");
-  if (words.length > 18) {
-    const cut = words.slice(0, 18).join(" ");
+  text = text.replace(/^(?:the\s+)?spark\s*:\s*/i, "").trim();
+  text = text.replace(/^(?:what i (?:found|changed|did)|summary|short version|tl;?dr)\s*[:—–-]?\s*/i, "").trim();
+  if (text.length > 220) {
+    const cut = text.slice(0, 220);
     const lastPunct = Math.max(
       cut.lastIndexOf("."),
       cut.lastIndexOf(","),
       cut.lastIndexOf(";"),
       cut.lastIndexOf(":"),
     );
-    text = lastPunct > 12 ? cut.slice(0, lastPunct).trim() : cut;
+    text = lastPunct > 120 ? cut.slice(0, lastPunct).trim() : cut;
   }
   return text;
 };
@@ -165,6 +261,91 @@ export const writeWithInkling = (
         throw new WriterError(detail || "writer produced only empty tweets")
       }
       return tweets
+    },
+    catch: (cause) => new WriterError(cause instanceof Error ? cause.message : String(cause)),
+  })
+
+const SPARK_LOCAL_SYSTEM = `You edit one true detail from a coding session into a post for a timeline read by people who build coding agents. Voice: the OpenCode/Anomaly team on X. Lowercase, dry, specific, a little unhinged, never marketing.
+
+You are given ONE true sentence from the session. Keep its exact nouns, numbers, and names. Do not add facts, do not explain the architecture, do not invent metaphors. Compress it to one or two sentences under 200 characters. No markdown, headings, labels, or preamble. No code, SQL, file paths, commands, URLs, hashtags, emoji, or explanation. Reply with the post only.
+
+Examples:
+detail: I temporarily swapped each PATH name for a pass-through shim that logs pid, parent, argv, then execs the real binary
+post: swapped every PATH name for a shim that logs pid, parent, argv. proved with observation, not inference.
+
+detail: the cut is 126 uncommitted files, 95 modified, 8 deleted, 31 untracked
+post: the entire cut is 126 uncommitted files. 95 modified, 8 deleted, 31 untracked. we're fine.
+
+detail: TEST_FILE is declared 29 times across the repo
+post: TEST_FILE is declared 29 times. the rule was wrong, not the code.
+
+detail: grep found the token on line 2 of needle.txt
+post: grep found it on line 2. the token is TOKEN_BLOOD_42. not subtle.`
+
+export const writeSparksWithOllama = (
+  cfg: TweedConfig,
+  digests: ReadonlyArray<SparkDigest>,
+): Effect.Effect<ReadonlyArray<Spark>, WriterError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const ask = async (prompt: string, system: string): Promise<string> => {
+        const response = await fetch(`${cfg.ollamaBaseUrl.replace(/\/$/, "")}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: cfg.sparkModel,
+            stream: false,
+            think: false,
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: prompt },
+            ],
+            options: { temperature: 0.75, top_p: 0.9, num_predict: 100 },
+          }),
+          signal: AbortSignal.timeout(cfg.ollamaTimeoutMs),
+        })
+        const raw = await response.text()
+        if (!response.ok) {
+          throw new WriterError(`spark ollama ${response.status}: ${raw.slice(0, 300)}`)
+        }
+        let parsed: { message?: { content?: string }; error?: string }
+        try {
+          parsed = JSON.parse(raw) as typeof parsed
+        } catch {
+          throw new WriterError(`spark ollama returned no JSON: ${raw.slice(0, 300)}`)
+        }
+        if (typeof parsed.error === "string") throw new WriterError(parsed.error)
+        return parsed.message?.content ?? ""
+      }
+
+      const sparks: Spark[] = []
+      for (const digest of digests) {
+      const prose = (digest.recent ?? [])
+        .filter((turn) => turn.role !== "tool")
+        .map((turn) => `${turn.role}: ${turn.text}`)
+        .join("\n")
+        const source = `${prose}\n${digest.excerpt}`
+        const beat = bestBeat(source)
+        if (!beat) {
+          sparks.push({ key: digest.key, spark: digest.project })
+          continue
+        }
+        const prompt = [`True detail: ${beat}`, "", "Write the post."].join("\n")
+        let cleaned = cleanSpark(await ask(prompt, SPARK_LOCAL_SYSTEM))
+        if (!sparkIsUsable(cleaned, beat)) {
+          cleaned = cleanSpark(
+            await ask(
+              `${prompt}\n\nYour previous answer was not usable: it added words or explained the architecture. Rewrite the same true detail in one or two sentences. Keep its exact nouns and numbers. Add no facts.`,
+              SPARK_LOCAL_SYSTEM,
+            ),
+          )
+        }
+        sparks.push({
+          key: digest.key,
+          spark: (sparkIsUsable(cleaned, beat) ? cleaned : beat) || digest.project,
+        })
+      }
+      return sparks
     },
     catch: (cause) => new WriterError(cause instanceof Error ? cause.message : String(cause)),
   })
