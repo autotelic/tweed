@@ -37,11 +37,20 @@ export const punchlineIsUsable = (raw: string, beat: string): boolean => {
   if (BAD.test(text)) return false
   if (GENERIC.test(text.replace(/[.!?]+$/, ""))) return false
   const source = beat.toLowerCase()
+  const sourceDigits = source.replace(/\D/g, "")
   for (const number of text.match(/\d[\w.%]*/g) ?? []) {
-    if (!source.includes(number.toLowerCase())) return false
+    const digits = number.replace(/\D/g, "")
+    if (digits.length > 0 && !sourceDigits.includes(digits)) return false
   }
   for (const name of text.match(/\b[A-Z][A-Za-z0-9_-]{2,}\b/g) ?? []) {
-    if (!source.includes(name.toLowerCase())) return false
+    const index = text.indexOf(name)
+    const before = text.slice(0, index).trimEnd()
+    // A capitalized sentence start is grammar, not a proper noun.
+    const sentenceStart =
+      index === 0 || /[.!?]\s*$/.test(before) || /\n\s*$/.test(before)
+    if (sentenceStart) continue
+    const lower = name.toLowerCase()
+    if (!source.includes(lower) && !source.includes(lower.replace(/s$/, ""))) return false
   }
   if (beat.length > 20 && text.toLowerCase().includes(beat.toLowerCase().slice(0, 40))) {
     return false
