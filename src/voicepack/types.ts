@@ -13,6 +13,7 @@ export interface SessionInput {
   key: string
   source: "pi" | "opencode"
   project: string
+  title?: string
   state: "working" | "blocked" | "idle" | "unknown"
   lastTool?: string
   excerpt?: string

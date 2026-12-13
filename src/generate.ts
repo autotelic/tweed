@@ -185,6 +185,7 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
             key: session.key,
             source: session.source,
             project: basename(session.directory ?? "") || session.title,
+            title: session.title,
             state: session.state,
             lastTool: session.lastTool,
             excerpt: session.lastText,

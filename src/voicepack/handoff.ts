@@ -5,9 +5,23 @@
  * -> one true beat -> a 1-3 line post in the brand register that implies the
  * interaction: Reply (prompt), Repost (continue), Heart (approve), Share (fork).
  */
+import { readFileSync } from "node:fs"
 import type { SessionInput } from "./types.ts"
 import { cleanBeat } from "./beats.ts"
 import { codeLike, isNoise } from "./noise.ts"
+import { loadWeights, pickBeat } from "./beat_ranker.ts"
+
+let rankerReady = false
+const ensureRanker = (): void => {
+  if (rankerReady) return
+  rankerReady = true
+  try {
+    const raw = readFileSync(new URL("./beat_ranker.weights.json", import.meta.url), "utf8")
+    loadWeights(JSON.parse(raw) as Parameters<typeof loadWeights>[0])
+  } catch {
+    // No weights: the heuristic below still works.
+  }
+}
 
 export type HandoffType = "question" | "approval" | "blocked" | "failure" | "finished" | "progress"
 export type Action = "reply" | "repost" | "heart" | "share" | "none"
@@ -117,15 +131,26 @@ export function writeHandoff(input: SessionInput, pack: any, label?: HandoffType
 
   // find the sentence that carries the handoff
   const sents = sentences(text)
-  let pool = hit === "?" ? sents.filter((s) => /\?/.test(s)) : sents.filter((s) => s.toLowerCase().includes(hit))
-  if (pool.length === 0) pool = sents
   let beat = ""
-  let best = -1
-  for (const s of pool) {
-    const sc = scoreSentence(s, hit === "?" ? "?" : hit)
-    if (sc > best) {
-      best = sc
-      beat = s
+  ensureRanker()
+  const ranked = pickBeat({
+    beats: sents,
+    label: type,
+    project,
+    title: input.title ?? "",
+    context: text,
+  })
+  if (ranked !== null) beat = ranked
+  if (!beat) {
+    let pool = hit === "?" ? sents.filter((s) => /\?/.test(s)) : sents.filter((s) => s.toLowerCase().includes(hit))
+    if (pool.length === 0) pool = sents
+    let best = -1
+    for (const s of pool) {
+      const sc = scoreSentence(s, hit === "?" ? "?" : hit)
+      if (sc > best) {
+        best = sc
+        beat = s
+      }
     }
   }
   if (!beat) beat = sents[0] ?? cleanBeat(text)
