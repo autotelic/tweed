@@ -13,6 +13,7 @@ import { beatScore, bestBeat, makeSparks, writeSparksWithOllama, writeWithInklin
 import { handoffLine } from "./handoff.ts"
 import { VOICE_PACK } from "./voicepack/pack.ts"
 import { writeHandoff } from "./voicepack/handoff.ts"
+import { editWithModel } from "./editor.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -177,7 +178,7 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     let items: FeedItem[] | undefined
 
     if (cfg.writer === "beat") {
-      items = sessions.map((session) => {
+      const planned = sessions.map((session) => {
         const beat = bestBeat(sourceText(session)) || fallbackPost(session).text
         const pack = writeHandoff(
           {
@@ -192,13 +193,32 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
           VOICE_PACK,
           session.handoff,
         )
-        return toItem(session, {
-          key: session.key,
-          text: pack.dropped ? handoffLine(session, beat) : pack.post || handoffLine(session, beat),
-          quote: null,
-        })
+        const base = pack.dropped ? handoffLine(session, beat) : pack.post || handoffLine(session, beat)
+        return { session, beat, base, label: pack.type }
       })
-      writerName = "voicepack:4.6kb"
+      const edited = yield* Effect.forEach(
+        planned,
+        (item) =>
+          Effect.promise(() =>
+            editWithModel(cfg, {
+              label: item.label,
+              beat: item.beat,
+              project: basename(item.session.directory ?? "") || item.session.title,
+              context: item.session.lastText.slice(0, 600),
+            }),
+          ),
+        { concurrency: 4 },
+      )
+      items = planned.map((item, index) =>
+        toItem(item.session, {
+          key: item.session.key,
+          text: edited[index]?.post ?? item.base,
+          quote: null,
+        }),
+      )
+      writerName = edited.some((result) => result !== null)
+        ? "voicepack:4.6kb+editor"
+        : "voicepack:4.6kb"
     }
 
     if (cfg.writer === "spark") {

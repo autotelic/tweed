@@ -156,6 +156,14 @@ const cleanSpark = (raw: string): string => {
   return text;
 };
 
+/** Validate a model-written post against the beat it is supposed to be about. */
+export const postIsUsable = (text: string, source: string): boolean => {
+  const cleaned = cleanSpark(text);
+  if (cleaned.length === 0 || cleaned.length > 220) return false;
+  if (cleaned.split("\n").length > 4) return false;
+  return sparkIsUsable(cleaned, source);
+};
+
 const parseSparks = (raw: string): ReadonlyArray<Spark> => {
   const cleaned = raw
     .replace(/^```(?:json)?\s*/i, "")
