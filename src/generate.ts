@@ -13,7 +13,7 @@ import { beatScore, bestBeat, makeSparks, writeSparksWithOllama, writeWithInklin
 import { handoffLine } from "./handoff.ts"
 import { VOICE_PACK } from "./voicepack/pack.ts"
 import { writeHandoff } from "./voicepack/handoff.ts"
-import { editWithModel } from "./editor.ts"
+import { generatePunchline } from "./punchline.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -195,13 +195,14 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
           session.handoff,
         )
         const base = pack.dropped ? handoffLine(session, beat) : pack.post || handoffLine(session, beat)
-        return { session, beat, base, label: pack.type }
+        const fact = pack.beat.length > 0 ? pack.beat : beat
+        return { session, beat: fact, base, label: pack.type }
       })
-      const edited = yield* Effect.forEach(
+      const punchlines = yield* Effect.forEach(
         planned,
         (item) =>
           Effect.promise(() =>
-            editWithModel(cfg, {
+            generatePunchline(cfg, {
               label: item.label,
               beat: item.beat,
               project: basename(item.session.directory ?? "") || item.session.title,
@@ -210,15 +211,18 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
           ),
         { concurrency: 4 },
       )
-      items = planned.map((item, index) =>
-        toItem(item.session, {
+      items = planned.map((item, index) => {
+        const punchline = punchlines[index]
+        const usePunchline =
+          punchline !== null && punchline !== undefined && item.label !== "question" && item.beat.length > 0
+        return toItem(item.session, {
           key: item.session.key,
-          text: edited[index]?.post ?? item.base,
+          text: usePunchline ? `${item.beat}\n${punchline.punchline}` : item.base,
           quote: null,
-        }),
-      )
-      writerName = edited.some((result) => result !== null)
-        ? "voicepack:4.6kb+editor"
+        })
+      })
+      writerName = punchlines.some((result) => result !== null)
+        ? "voicepack:4.6kb+punchline"
         : "voicepack:4.6kb"
     }
 
