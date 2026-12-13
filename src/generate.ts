@@ -11,6 +11,8 @@ import { collectSessions } from "./state/collect.ts"
 import { complete } from "./llm.ts"
 import { beatScore, bestBeat, makeSparks, writeSparksWithOllama, writeWithInkling, writeWithOllama, type Spark, type SparkDigest } from "./writer.ts"
 import { handoffLine } from "./handoff.ts"
+import { VOICE_PACK } from "./voicepack/pack.ts"
+import { writeHandoff } from "./voicepack/handoff.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -177,13 +179,26 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     if (cfg.writer === "beat") {
       items = sessions.map((session) => {
         const beat = bestBeat(sourceText(session)) || fallbackPost(session).text
+        const pack = writeHandoff(
+          {
+            key: session.key,
+            source: session.source,
+            project: basename(session.directory ?? "") || session.title,
+            state: session.state,
+            lastTool: session.lastTool,
+            excerpt: session.lastText,
+            recent: session.recent === undefined ? undefined : [...session.recent],
+          },
+          VOICE_PACK,
+          session.handoff,
+        )
         return toItem(session, {
           key: session.key,
-          text: handoffLine(session, beat),
+          text: pack.dropped ? handoffLine(session, beat) : pack.post || handoffLine(session, beat),
           quote: null,
         })
       })
-      writerName = "beat"
+      writerName = "voicepack:4.6kb"
     }
 
     if (cfg.writer === "spark") {

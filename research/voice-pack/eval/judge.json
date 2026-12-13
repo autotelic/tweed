@@ -1,0 +1,346 @@
+[
+ {
+  "key": "pi:01a23d14-65e0-7038-903a-ac0434c28e94",
+  "project": "joggle-explain",
+  "handoff": "",
+  "baseline": "last turn:",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 5
+  }
+ },
+ {
+  "key": "oc:ses_6916c9252ffeVARTlU7YQCK1A3",
+  "project": "oc-kit",
+  "handoff": "",
+  "baseline": "i've restarted opencode a few times to try it out, so it should work now. also, let's think about how to structure the example folder with its example servers, how can we use this structure with the sub-directory",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 2,
+   "true": 3
+  }
+ },
+ {
+  "key": "pi:01a223e5-92d7-71c7-8229-9645802e550d",
+  "project": "conformance-dev",
+  "handoff": "joggle/ui-motivation is implemented and green in tackle-joggle-ui ( ): 107 files, 521 tests, typecheck, and pnpm lint with zero new findings.\n\ngood to go",
+  "baseline": "last turn:",
+  "handoff_type": "finished",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 4,
+   "fun": 3,
+   "true": 5
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 1
+  }
+ },
+ {
+  "key": "pi:01a17a3b-5f99-7681-82d0-ce42227d0735",
+  "project": "foldkit-comp",
+  "handoff": "on SettingsMeta as a schema or brand\n\nhanding this off",
+  "baseline": "last turn:",
+  "handoff_type": "failure",
+  "action": "share",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 2,
+   "true": 2
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 1
+  }
+ },
+ {
+  "key": "oc:ses_68d3bc836ffeBi79p0v55kjj17",
+  "project": "oc-kit",
+  "handoff": "",
+  "baseline": "i'm not sure what to say, but i think i finally got this.",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 2,
+   "true": 2
+  }
+ },
+ {
+  "key": "oc:ses_32b32ae00ffeAkJamnpsRlUD5R",
+  "project": "jig",
+  "handoff": "if the repo uses HTTPS and you need to switch credentials, you may also need to:\n\nwhich way?",
+  "baseline": "i have 2 github accounts, i use github cli to switch between them. i want to make sure i'm using my togmund github account in this repo, how do i do that?",
+  "handoff_type": "question",
+  "action": "reply",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 2,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 2,
+   "true": 5
+  }
+ },
+ {
+  "key": "oc:ses_69820ba68ffeEV2HtpKUBaeW95",
+  "project": "site",
+  "handoff": "the sage theme already has proper contrast values.\n\ngood to go",
+  "baseline": "last turns:",
+  "handoff_type": "finished",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 2,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 2
+  }
+ },
+ {
+  "key": "oc:ses_3e13a90ecffexnm2XXLLTG328t",
+  "project": "jig",
+  "handoff": "",
+  "baseline": "i found the issue in the last turn",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 1,
+   "true": 3
+  }
+ },
+ {
+  "key": "pi:01a1b19f-e0b1-7548-901f-f65429ef80ec",
+  "project": "tackle",
+  "handoff": "",
+  "baseline": "i don't see this in the repo but it's on a branch in my git worktree",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 2,
+   "true": 5
+  }
+ },
+ {
+  "key": "pi:01a25249-d6be-74b2-a094-ab9f0c4dbdc0",
+  "project": "bloggle",
+  "handoff": "pulled. Branch blog/next-post is now at (\"updates\" by Edward Stone) and matches origin/blog/next-post exactly \u2014 clean tree, nothing ahead/behind.\n\nwhich way?",
+  "baseline": "last turn:",
+  "handoff_type": "question",
+  "action": "reply",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 1
+  }
+ },
+ {
+  "key": "oc:ses_06b142ef6ffe4I1h0kyRll6ynj",
+  "project": "mess",
+  "handoff": "",
+  "baseline": "last turns:",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 2,
+   "true": 3
+  }
+ },
+ {
+  "key": "pi:01a223c8-d5be-7768-b397-545a92f1a0e6",
+  "project": "tackle",
+  "handoff": "",
+  "baseline": "last turn:",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 5
+  }
+ },
+ {
+  "key": "oc:ses_050b0ac53ffeq45IoJUSi5LRcT",
+  "project": "togmund",
+  "handoff": "herdr v0.7.5 is installed and ready\n\ngood to go",
+  "baseline": "can you set up my machine with herdr?",
+  "handoff_type": "finished",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 2,
+   "true": 4
+  }
+ },
+ {
+  "key": "oc:ses_6ee35d028ffe3OOQMuQAwb9F2c",
+  "project": "autotelic",
+  "handoff": "provide a solution where each project remains completely independent and can run simultaneously without any knowledge of each other.\n\ngood to go",
+  "baseline": "i think i can just have each project run on its own instance of docker. so i can have both projects running without any knowledge of each other.",
+  "handoff_type": "finished",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 3,
+   "true": 3
+  }
+ },
+ {
+  "key": "oc:ses_050a6277cffeC3Kjfsw1ARPf4P",
+  "project": "togmund",
+  "handoff": "pi is defaulting to the google provider and hitting OpenRouter credit limits.\n\nsomebody unblock this",
+  "baseline": "i'm using pi v0.82.1 to run my agent. i'm not sure why i'm not getting the default provider. i think i need to set it to opencode go. can you help me figure this out",
+  "handoff_type": "blocked",
+  "action": "share",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 1,
+   "true": 4
+  }
+ },
+ {
+  "key": "oc:ses_06b1d387fffeIj2iabh9FmCphC",
+  "project": "autotelic",
+  "handoff": "",
+  "baseline": "i've got a repo called \"mess\" that's private",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 4
+  }
+ },
+ {
+  "key": "pi:01a1eb2c-b219-72b6-89f7-749d5695eebe",
+  "project": "autotelic.com",
+  "handoff": "done \u2014 PR is open and verified.\n\napprove?",
+  "baseline": "https://\ngithub.com/autotelic/autotelic.com/pull/2",
+  "handoff_type": "approval",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 5,
+   "fun": 2,
+   "true": 5
+  },
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 1,
+   "true": 4
+  }
+ },
+ {
+  "key": "oc:ses_33b1aaac8ffev4LLOK51LvEzNo",
+  "project": "togmund.github.io",
+  "handoff": "this captures the core concepts from the OpenAI article about working at a higher layer of abstraction to enable AI agents to be product\n\ngood to go",
+  "baseline": "last turn:",
+  "handoff_type": "finished",
+  "action": "heart",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 2,
+   "fun": 3,
+   "true": 3
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 1
+  }
+ },
+ {
+  "key": "oc:ses_590089307ffe1qxiS6g3vFoDPP",
+  "project": "autotelic-v4",
+  "handoff": "",
+  "baseline": "can you help me understand the merge conflict?",
+  "handoff_type": "progress",
+  "action": "none",
+  "dropped": true,
+  "handoff_ratings": null,
+  "baseline_ratings": {
+   "action_clarity": 2,
+   "fun": 1,
+   "true": 3
+  }
+ },
+ {
+  "key": "oc:ses_35e8fae9cffeISJVC2oc5nqvdL",
+  "project": "cms-machine",
+  "handoff": "there's something fundamentally broken with credential helper access on this system.\n\nhanding this off",
+  "baseline": "last turn:",
+  "handoff_type": "failure",
+  "action": "share",
+  "dropped": false,
+  "handoff_ratings": {
+   "action_clarity": 3,
+   "fun": 3,
+   "true": 4
+  },
+  "baseline_ratings": {
+   "action_clarity": 1,
+   "fun": 1,
+   "true": 1
+  }
+ }
+]

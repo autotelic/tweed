@@ -1,0 +1,122 @@
+[
+ {
+  "key": "pi:01a23d14-65e0-7038-903a-ac0434c28e94",
+  "project": "joggle-explain",
+  "text": "last turn:",
+  "gen_ms": 1503.1
+ },
+ {
+  "key": "oc:ses_6916c9252ffeVARTlU7YQCK1A3",
+  "project": "oc-kit",
+  "text": "i've restarted opencode a few times to try it out, so it should work now. also, let's think about how to structure the example folder with its example servers, how can we use this structure with the sub-directory",
+  "gen_ms": 963.7
+ },
+ {
+  "key": "pi:01a223e5-92d7-71c7-8229-9645802e550d",
+  "project": "conformance-dev",
+  "text": "last turn:",
+  "gen_ms": 1049.6
+ },
+ {
+  "key": "pi:01a17a3b-5f99-7681-82d0-ce42227d0735",
+  "project": "foldkit-comp",
+  "text": "last turn:",
+  "gen_ms": 989.7
+ },
+ {
+  "key": "oc:ses_68d3bc836ffeBi79p0v55kjj17",
+  "project": "oc-kit",
+  "text": "i'm not sure what to say, but i think i finally got this.",
+  "gen_ms": 866.2
+ },
+ {
+  "key": "oc:ses_32b32ae00ffeAkJamnpsRlUD5R",
+  "project": "jig",
+  "text": "i have 2 github accounts, i use github cli to switch between them. i want to make sure i'm using my togmund github account in this repo, how do i do that?",
+  "gen_ms": 948.6
+ },
+ {
+  "key": "oc:ses_69820ba68ffeEV2HtpKUBaeW95",
+  "project": "site",
+  "text": "last turns:",
+  "gen_ms": 916.0
+ },
+ {
+  "key": "oc:ses_3e13a90ecffexnm2XXLLTG328t",
+  "project": "jig",
+  "text": "i found the issue in the last turn",
+  "gen_ms": 930.1
+ },
+ {
+  "key": "pi:01a1b19f-e0b1-7548-901f-f65429ef80ec",
+  "project": "tackle",
+  "text": "i don't see this in the repo but it's on a branch in my git worktree",
+  "gen_ms": 804.6
+ },
+ {
+  "key": "pi:01a25249-d6be-74b2-a094-ab9f0c4dbdc0",
+  "project": "bloggle",
+  "text": "last turn:",
+  "gen_ms": 985.7
+ },
+ {
+  "key": "oc:ses_06b142ef6ffe4I1h0kyRll6ynj",
+  "project": "mess",
+  "text": "last turns:",
+  "gen_ms": 873.8
+ },
+ {
+  "key": "pi:01a223c8-d5be-7768-b397-545a92f1a0e6",
+  "project": "tackle",
+  "text": "last turn:",
+  "gen_ms": 989.9
+ },
+ {
+  "key": "oc:ses_050b0ac53ffeq45IoJUSi5LRcT",
+  "project": "togmund",
+  "text": "can you set up my machine with herdr?",
+  "gen_ms": 406.5
+ },
+ {
+  "key": "oc:ses_6ee35d028ffe3OOQMuQAwb9F2c",
+  "project": "autotelic",
+  "text": "i think i can just have each project run on its own instance of docker. so i can have both projects running without any knowledge of each other.",
+  "gen_ms": 664.9
+ },
+ {
+  "key": "oc:ses_050a6277cffeC3Kjfsw1ARPf4P",
+  "project": "togmund",
+  "text": "i'm using pi v0.82.1 to run my agent. i'm not sure why i'm not getting the default provider. i think i need to set it to opencode go. can you help me figure this out",
+  "gen_ms": 1063.2
+ },
+ {
+  "key": "oc:ses_06b1d387fffeIj2iabh9FmCphC",
+  "project": "autotelic",
+  "text": "i've got a repo called \"mess\" that's private",
+  "gen_ms": 710.8
+ },
+ {
+  "key": "pi:01a1eb2c-b219-72b6-89f7-749d5695eebe",
+  "project": "autotelic.com",
+  "text": "https://\ngithub.com/autotelic/autotelic.com/pull/2",
+  "gen_ms": 878.2
+ },
+ {
+  "key": "oc:ses_33b1aaac8ffev4LLOK51LvEzNo",
+  "project": "togmund.github.io",
+  "text": "last turn:",
+  "gen_ms": 783.7
+ },
+ {
+  "key": "oc:ses_590089307ffe1qxiS6g3vFoDPP",
+  "project": "autotelic-v4",
+  "text": "can you help me understand the merge conflict?",
+  "gen_ms": 296.0
+ },
+ {
+  "key": "oc:ses_35e8fae9cffeISJVC2oc5nqvdL",
+  "project": "cms-machine",
+  "text": "last turn:",
+  "gen_ms": 872.0
+ }
+]
