@@ -17,3 +17,7 @@ research/model-smol-sparks/
 research/.venv/
 research/writer/*/onnx/
 research/browser-runtime/*/onnx/
+research/browser-runtime/node_modules/
+research/browser-runtime/dist/
+research/browser-runtime/extension/*.map
+research/browser-runtime/models/
