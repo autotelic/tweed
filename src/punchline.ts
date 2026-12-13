@@ -14,7 +14,7 @@ export interface PunchlineOutput {
 }
 
 const BAD =
-  /```|`|https?:\/\/|(?:~\/|\/Users\/|\/tmp\/|\/private\/)|\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|json|md|py|rs|go|toml|ya?ml|sql|sh)\b|::|=>|~\/|(?:\s--[a-z])/
+  /```|`|\*\*|__|^#{1,6}\s|https?:\/\/|(?:~\/|\/Users\/|\/tmp\/|\/private\/)|\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|json|md|py|rs|go|toml|ya?ml|sql|sh)\b|::|=>|~\/|(?:\s--[a-z])/m
 const GENERIC =
   /^(?:review and merge|good to go|handing this off|not me|which way|go|approve|this one needs a human|somebody unblock this)[.!?]*$/i
 
