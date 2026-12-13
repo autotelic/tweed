@@ -11,7 +11,7 @@ export interface TweedConfig {
   /** Cheap model used to write the posts (and the sparks for Inkling). */
   model: string
   /** Which writer turns sparks into posts. `spark` posts the spark as-is. */
-  writer: "spark" | "ollama" | "inkling" | "deepseek"
+  writer: "beat" | "spark" | "ollama" | "inkling" | "deepseek"
   /** Which model turns the last turns into a spark. */
   sparkWriter: "ollama" | "deepseek"
   sparkModel: string

@@ -182,6 +182,17 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     const generationWarnings = [...warnings]
     let items: FeedItem[] | undefined
 
+    if (cfg.writer === "beat") {
+      items = sessions.map((session) =>
+        toItem(session, {
+          key: session.key,
+          text: bestBeat(sourceText(session)) || fallbackPost(session).text,
+          quote: null,
+        }),
+      )
+      writerName = "beat"
+    }
+
     if (cfg.writer === "spark") {
       const sparksResult = yield* Effect.result(sparkFor(cfg, sparkDigests))
       if (Result.isFailure(sparksResult)) {
