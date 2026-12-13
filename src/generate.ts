@@ -9,16 +9,8 @@ import type {
 } from "./schema.ts"
 import { collectSessions } from "./state/collect.ts"
 import { complete } from "./llm.ts"
-import {
-  beatScore,
-  bestBeat,
-  makeSparks,
-  writeSparksWithOllama,
-  writeWithInkling,
-  writeWithOllama,
-  type Spark,
-  type SparkDigest,
-} from "./writer.ts"
+import { beatScore, bestBeat, makeSparks, writeSparksWithOllama, writeWithInkling, writeWithOllama, type Spark, type SparkDigest } from "./writer.ts"
+import { handoffLine } from "./handoff.ts"
 import { authorFor, clamp, hash } from "./util.ts"
 
 interface GeneratedPost {
@@ -183,13 +175,14 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
     let items: FeedItem[] | undefined
 
     if (cfg.writer === "beat") {
-      items = sessions.map((session) =>
-        toItem(session, {
+      items = sessions.map((session) => {
+        const beat = bestBeat(sourceText(session)) || fallbackPost(session).text
+        return toItem(session, {
           key: session.key,
-          text: bestBeat(sourceText(session)) || fallbackPost(session).text,
+          text: handoffLine(session, beat),
           quote: null,
-        }),
-      )
+        })
+      })
       writerName = "beat"
     }
 

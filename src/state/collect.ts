@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { homedir } from "node:os"
 import type { TweedConfig } from "../config.ts"
 import type { SessionSnapshot } from "../schema.ts"
+import { detectHandoff, handoffRank } from "../handoff.ts"
 import { collectPiSessions } from "./pi.ts"
 import { collectOpencodeSessions } from "./opencode.ts"
 
@@ -63,8 +64,17 @@ export const collectSessions = (
     if (real.length < merged.length) {
       warnings.push(`filtered ${merged.length - real.length} test sessions`)
     }
-    const sessions = real
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    const withHandoff = real.map((session) => ({
+      ...session,
+      handoff: detectHandoff(session),
+    }))
+    // If anything needs a human, surface it first; the rest still fills the
+    // timeline so the feed is not empty.
+    const sessions = withHandoff
+      .sort(
+        (a, b) =>
+          handoffRank(b.handoff) - handoffRank(a.handoff) || b.updatedAt - a.updatedAt,
+      )
       .slice(0, cfg.maxSessions)
 
     return { sessions, warnings }

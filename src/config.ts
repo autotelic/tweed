@@ -47,7 +47,7 @@ export const DEFAULT_CONFIG: TweedConfig = {
   port: 4747,
   intervalMinutes: 15,
   model: "deepseek-v4.1-flash",
-  writer: "spark",
+  writer: "beat",
   sparkWriter: "ollama",
   sparkModel: "qwen3:4b",
   ollamaBaseUrl: "http://127.0.0.1:11434",

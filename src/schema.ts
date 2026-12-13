@@ -19,6 +19,15 @@ export const SessionState = Schema.Literals([
 ])
 export type SessionState = typeof SessionState.Type
 
+/** Why the agent is in the feed: what it needs from the person reading it. */
+export type HandoffKind =
+  | "question"
+  | "approval"
+  | "blocked"
+  | "failure"
+  | "finished"
+  | "progress"
+
 export const ActionId = Schema.Literals([
   "prompt",
   "continue",
@@ -146,6 +155,7 @@ export interface SessionSnapshot {
   title: string
   directory: string
   state: SessionState
+  handoff?: HandoffKind
   model?: string
   updatedAt: number
   lastText: string
