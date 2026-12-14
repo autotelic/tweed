@@ -185,7 +185,9 @@
       const c = document.createElementNS(ns, "circle");
       c.setAttribute("cx", String(cx));
       c.setAttribute("cy", String(cy));
-      c.setAttribute("r", "2.6");
+      c.setAttribute("r", "3");
+      c.setAttribute("fill", "currentColor");
+      c.setAttribute("stroke", "none");
       svg.appendChild(c);
     };
     circle(6, 5);
@@ -196,8 +198,8 @@
       p.setAttribute("d", d);
       svg.appendChild(p);
     };
-    path("M6 7.6v8.8");
-    path("M6 12c0-2.6 2.2-4.4 6-4.4h3.4");
+    path("M6 8v8");
+    path("M6 12.5c0-2.8 2.2-4.8 6.2-4.8H15.5");
     return svg;
   };
 
