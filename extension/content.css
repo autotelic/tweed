@@ -249,10 +249,15 @@
 .tweed-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 0;
   max-width: 600px;
   margin-top: 12px;
+}
+
+.tweed-action {
+  flex: 1 1 0%;
+  justify-content: flex-start;
 }
 
 .tweed-action {
@@ -293,6 +298,15 @@
   display: none;
 }
 
+.tweed-action[data-act="hold"],
+.tweed-action[data-act="fork"] {
+  flex: 0 0 auto;
+}
+
+.tweed-action[data-act="hold"] {
+  margin-right: 28px;
+}
+
 .tweed-action[data-act="prompt"]:hover { color: var(--tweed-blue); }
 .tweed-action[data-act="continue"]:hover { color: var(--tweed-green); }
 .tweed-action[data-act="approve"]:hover { color: var(--tweed-pink); }
@@ -300,10 +314,7 @@
 .tweed-action[data-act="inspect"]:hover { color: var(--tweed-blue); }
 .tweed-action[data-act="hold"]:hover { color: var(--tweed-amber); }
 
-/* Parked: dim the card, keep it readable. */
-.tweed-cell.tweed-held {
-  opacity: 0.55;
-}
+/* Parked: the filled amber bookmark is the signal. Do not dim the card. */
 
 .tweed-action[data-act="prompt"]:hover .tweed-icon-wrap {
   background: rgba(29, 155, 240, 0.1);
