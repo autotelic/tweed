@@ -297,6 +297,13 @@
 .tweed-action[data-act="continue"]:hover { color: var(--tweed-green); }
 .tweed-action[data-act="approve"]:hover { color: var(--tweed-pink); }
 .tweed-action[data-act="fork"]:hover { color: var(--tweed-green); }
+.tweed-action[data-act="inspect"]:hover { color: var(--tweed-blue); }
+.tweed-action[data-act="hold"]:hover { color: var(--tweed-amber); }
+
+/* Parked: dim the card, keep it readable. */
+.tweed-cell.tweed-held {
+  opacity: 0.55;
+}
 
 .tweed-action[data-act="prompt"]:hover .tweed-icon-wrap {
   background: rgba(29, 155, 240, 0.1);
@@ -309,6 +316,12 @@
 }
 .tweed-action[data-act="fork"]:hover .tweed-icon-wrap {
   background: rgba(0, 186, 124, 0.1);
+}
+.tweed-action[data-act="inspect"]:hover .tweed-icon-wrap {
+  background: rgba(29, 155, 240, 0.1);
+}
+.tweed-action[data-act="hold"]:hover .tweed-icon-wrap {
+  background: rgba(255, 212, 0, 0.12);
 }
 
 .tweed-action.tweed-sent {

@@ -32,6 +32,8 @@ export const ActionId = Schema.Literals([
   "prompt",
   "continue",
   "approve",
+  "inspect",
+  "hold",
   "fork",
   "open",
 ])

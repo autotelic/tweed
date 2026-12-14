@@ -90,12 +90,15 @@
     prompt: "rgb(40, 155, 233)",
     continue: "rgb(0, 186, 124)",
     approve: "rgb(249, 24, 128)",
-    fork: "rgb(40, 155, 233)",
+    inspect: "rgb(40, 155, 233)",
+    hold: "rgb(255, 212, 0)",
+    fork: "rgb(0, 186, 124)",
   };
 
   const ACTION_DONE = {
     continue: "continued",
     approve: "approved",
+    hold: "held",
     fork: "forked",
   };
 
@@ -115,16 +118,20 @@
   };
 
   const applyActive = (button, item, action) => {
-    if (!interactionActive(item, action)) return;
-    button.classList.add("tweed-active");
-    button.setAttribute("aria-pressed", "true");
+    const active = interactionActive(item, action);
+    button.classList.toggle("tweed-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
     const svg = button.querySelector("svg");
     if (!svg) return;
-    svg.style.color = ACTION_COLORS[action] ?? "";
-    svg.style.fill = "currentColor";
-    if (action === "approve") {
+    svg.style.color = active ? (ACTION_COLORS[action] ?? "") : "";
+    svg.style.fill = active ? "currentColor" : "";
+    if (action === "approve" || action === "hold") {
       const path = svg.querySelector("path");
-      if (path) path.setAttribute("d", ACTIVE_HEART_PATH);
+      if (path) {
+        const outline = action === "approve" ? ICONS.approve : ICONS.hold;
+        const filled = action === "approve" ? ACTIVE_HEART_PATH : ACTIVE_BOOKMARK_PATH;
+        path.setAttribute("d", active ? filled : outline);
+      }
     }
   };
 
@@ -132,6 +139,7 @@
     for (const root of document.querySelectorAll(".tweed-cell, .tweed-sheet")) {
       const item = state.byId.get(root.dataset.tweedId);
       if (!item) continue;
+      root.classList.toggle("tweed-held", interactionActive(item, "hold"));
       for (const button of root.querySelectorAll("[data-act]")) {
         applyActive(button, item, button.dataset.act);
       }
@@ -145,6 +153,27 @@
     state.interactions[item.sessionKey] = record;
     persistInteractions();
     applyAllInteractions();
+  };
+
+  /** Bookmark slot: park a handoff for later without touching the agent. */
+  const toggleHold = (item) => {
+    const active = interactionActive(item, "hold");
+    const record = { ...(state.interactions[item.sessionKey] ?? {}) };
+    if (active) delete record.hold;
+    else record.hold = item.timestamp;
+    state.interactions[item.sessionKey] = record;
+    persistInteractions();
+    applyAllInteractions();
+    for (const cell of document.querySelectorAll(`.tweed-cell[data-tweed-id="${item.id}"]`)) {
+      cell.classList.toggle("tweed-held", !active);
+      setNote(cell, active ? "back on the feed" : "parked in the fridge", "ok");
+      const note = cell.querySelector(".tweed-note");
+      setTimeout(() => {
+        if (note && note.textContent === (active ? "back on the feed" : "parked in the fridge")) {
+          note.hidden = true;
+        }
+      }, 2500);
+    }
   };
 
   const loadInteractions = () => {
@@ -165,6 +194,8 @@
     prompt:
       "M1.751 10c0-4.42 3.584-8 8.005-8h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11l-8.054 4.46v-3.69h-.067c-4.49.1-8.183-3.51-8.183-8.01zm8.005-6c-3.317 0-6.005 2.69-6.005 6 0 3.37 2.77 6.08 6.138 6.01l.351-.01h1.761v2.3l5.087-2.81c1.951-1.08 3.163-3.13 3.163-5.36 0-3.39-2.744-6.13-6.129-6.13H9.756z",
     continue: "M7 4.5v15l12.5-7.5z",
+    inspect: "M3 10.5h3.5v10H3zM10.25 4.5h3.5v16h-3.5zM17.5 7.5H21v13h-3.5z",
+    hold: "M4 4.5C4 3.12 5.119 2 6.5 2h11C18.881 2 20 3.12 20 4.5v18.44l-8-5.71-8 5.71V4.5zM6.5 4c-.276 0-.5.22-.5.5v14.56l6-4.29 6 4.29V4.5c0-.28-.224-.5-.5-.5h-11z",
     approve:
       "M16.697 5.5c-1.222-.06-2.679.51-3.89 2.16l-.805 1.09-.806-1.09C9.984 6.01 8.526 5.44 7.304 5.5c-1.243.07-2.349.78-2.91 1.91-.552 1.12-.633 2.78.479 4.82 1.074 1.97 3.257 4.27 7.129 6.61 3.87-2.34 6.052-4.64 7.126-6.61 1.111-2.04 1.03-3.7.477-4.82-.561-1.13-1.666-1.84-2.908-1.91zm4.187 7.69c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z",
     fork:
@@ -205,6 +236,9 @@
 
   const ACTIVE_HEART_PATH =
     "M20.884 13.19c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z";
+
+  const ACTIVE_BOOKMARK_PATH =
+    "M4 4.5C4 3.12 5.119 2 6.5 2h11C18.881 2 20 3.12 20 4.5v18.44l-8-5.71-8 5.71V4.5z";
 
   const VERIFIED_PATH =
     "M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z";
@@ -357,6 +391,8 @@
     prompt: "Reply",
     continue: "Continue",
     approve: "Like",
+    inspect: "Inspect",
+    hold: "Hold",
     fork: "Fork",
   };
 
@@ -364,6 +400,8 @@
     prompt: "Reply",
     continue: "Continue",
     approve: "Approve",
+    inspect: "Inspect",
+    hold: "Hold",
     fork: "Fork",
   };
 
@@ -454,6 +492,14 @@
           const composer = card.querySelector(".tweed-composer");
           composer.hidden = !composer.hidden;
           if (!composer.hidden) composer.querySelector("textarea").focus();
+          return;
+        }
+        if (action === "inspect") {
+          openSheet(item);
+          return;
+        }
+        if (action === "hold") {
+          toggleHold(item);
           return;
         }
         if (interactionActive(item, action)) {
@@ -560,11 +606,11 @@
     }
 
     const actions = el("div", "tweed-sheet-actions");
-    for (const action of item.actions) {
+    for (const action of item.actions.filter((name) => name !== "inspect" && name !== "hold")) {
       const button = el("button", "tweed-sheet-action");
       button.type = "button";
       button.dataset.act = action;
-      button.title = ACTION_TITLES[action] || action;
+      button.setAttribute("aria-label", ACTION_TITLES[action] || action);
       button.appendChild(icon(action));
       button.appendChild(el("span", "", SHEET_LABELS[action] || action));
       button.addEventListener("click", (event) => {
@@ -851,7 +897,10 @@
     if (group) {
       group.replaceChildren();
       for (const action of item.actions) {
-        const proto = template.buttons[action];
+        // The template only gives us reply / retweet / like / bookmark. Clone
+        // the bookmark button for the slots X doesn't give us and swap the
+        // glyph, so every slot keeps X's real button chrome.
+        const proto = template.buttons[action] ?? template.buttons.fork;
         if (!proto) continue;
         const button = proto.cloneNode(true);
         button.setAttribute("data-act", action);
@@ -859,27 +908,17 @@
         button.removeAttribute("aria-expanded");
         button.removeAttribute("aria-haspopup");
         button.removeAttribute("data-testid");
-        if (action === "continue") {
-          const path = button.querySelector("svg path");
-          if (path) path.setAttribute("d", ICONS.continue);
-        }
-        if (action === "fork") {
-          const old = button.querySelector("svg");
-          if (old) {
-            const fresh = branchIcon();
-            fresh.setAttribute("width", old.getAttribute("width") ?? "18.75");
-            fresh.setAttribute("height", old.getAttribute("height") ?? "18.75");
-            old.replaceWith(fresh);
-          }
+        const old = button.querySelector("svg");
+        const iconName = action === "fork" ? "fork" : action;
+        if (old && (action === "continue" || action === "inspect" || action === "hold" || action === "fork")) {
+          const fresh = action === "fork" ? branchIcon() : icon(iconName);
+          fresh.setAttribute("width", old.getAttribute("width") ?? "18.75");
+          fresh.setAttribute("height", old.getAttribute("height") ?? "18.75");
+          old.replaceWith(fresh);
         }
         const holder = button.querySelector('[data-testid="app-text-transition-container"]');
         if (holder) holder.remove();
-        const hoverColor =
-          action === "continue"
-            ? "rgb(0, 186, 124)"
-            : action === "approve"
-              ? "rgb(249, 24, 128)"
-              : "rgb(40, 155, 233)";
+        const hoverColor = ACTION_COLORS[action] ?? "rgb(40, 155, 233)";
         const svg = button.querySelector("svg");
         if (svg) {
           button.addEventListener("mouseenter", () => {
@@ -897,6 +936,14 @@
             const composer = cell.querySelector(".tweed-composer");
             composer.hidden = !composer.hidden;
             if (!composer.hidden) composer.querySelector("textarea").focus();
+            return;
+          }
+          if (action === "inspect") {
+            openSheet(item);
+            return;
+          }
+          if (action === "hold") {
+            toggleHold(item);
             return;
           }
           if (interactionActive(item, action)) {

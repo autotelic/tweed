@@ -122,10 +122,9 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): 
     messages: session.messageCount,
     tools: session.toolCount,
   },
-  // Fixed X anatomy, same order on every card: comment, [repost slot], like,
-  // [share slot]. Reply is always first; the heart is always third. Only what
-  // sits in the second and fourth slots changes meaning (fork, continue).
-  actions: ["prompt", "fork", "approve", "continue"],
+  // The six X slots, in order: reply, repost, like, views, bookmark, share.
+  // Each keeps its X position; the agent meaning is what changes.
+  actions: ["prompt", "continue", "approve", "inspect", "hold", "fork"],
 })
 
 export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>

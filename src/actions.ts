@@ -28,6 +28,9 @@ const textFor = (request: ActionRequest): string => {
     return text
   }
   if (request.action === "open") throw new ActionError("open does not take text")
+  if (request.action === "inspect" || request.action === "hold") {
+    throw new ActionError(`${request.action} is handled in the feed`)
+  }
   return PROMPTS[request.action]
 }
 
