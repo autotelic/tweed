@@ -956,7 +956,7 @@
         const slot = document.createElement("div");
         slot.className = tail ? "tweed-slot tweed-slot-tail" : "tweed-slot";
         slot.style.cssText = tail
-          ? `display:flex;align-items:center;flex:0 0 auto;${action === "hold" ? "margin-right:28px;" : ""}`
+          ? `display:flex;align-items:center;flex:0 0 auto;${action === "hold" ? "margin-right:7px;" : ""}`
           : "display:flex;align-items:center;flex:1 1 0%;min-width:0;";
         slot.appendChild(button);
         group.appendChild(slot);
