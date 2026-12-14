@@ -1004,8 +1004,12 @@
 
   const renderCard = (item, replyTo = null) => {
     if (state.template === null) state.template = captureTemplate();
-    if (state.template !== null) return renderTemplateCard(item, state.template, replyTo);
-    return renderCustomCard(item, replyTo);
+    const cell =
+      state.template !== null
+        ? renderTemplateCard(item, state.template, replyTo)
+        : renderCustomCard(item, replyTo);
+    if (interactionActive(item, "hold")) cell.classList.add("tweed-held");
+    return cell;
   };
 
   const renderCustomCard = (item, replyTo = null) => {
