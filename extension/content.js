@@ -355,7 +355,7 @@
     prompt: "Reply",
     continue: "Continue",
     approve: "Like",
-    fork: "Share",
+    fork: "Fork",
   };
 
   const SHEET_LABELS = {

@@ -122,28 +122,11 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): 
     messages: session.messageCount,
     tools: session.toolCount,
   },
-  actions: actionsFor(session.handoff),
+  // Fixed X anatomy, same order on every card: comment, [repost slot], like,
+  // [share slot]. Reply is always first; the heart is always third. Only what
+  // sits in the second and fourth slots changes meaning (fork, continue).
+  actions: ["prompt", "fork", "approve", "continue"],
 })
-
-/**
- * The needed action leads the row. A question wants a reply, an approval wants
- * the heart, a blockage wants the fork (hand it off), work in progress wants
- * continue. The other three stay present, X-style.
- */
-const actionsFor = (handoff: SessionSnapshot["handoff"]) => {
-  switch (handoff) {
-    case "approval":
-    case "finished":
-      return ["approve", "prompt", "continue", "fork"] as const
-    case "blocked":
-    case "failure":
-      return ["fork", "prompt", "continue", "approve"] as const
-    case "question":
-      return ["prompt", "continue", "approve", "fork"] as const
-    default:
-      return ["continue", "prompt", "approve", "fork"] as const
-  }
-}
 
 export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
   Effect.gen(function* () {
