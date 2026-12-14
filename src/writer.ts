@@ -118,7 +118,14 @@ export const bestBeat = (raw: string): string => {
   const parts = stripNoise(raw)
     .split(/(?<=[.!?])\s+|\s+[—–]\s+|\s*;\s*/)
     .map((part) => part.replace(/^[\s\-•*:]+|[\s\-•*:]+$/g, "").trim())
-    .filter((part) => part.length >= 20 && part.length <= 220 && !CODE_LIKE.test(part));
+    .filter(
+      (part) =>
+        part.length >= 20 &&
+        part.length <= 220 &&
+        !CODE_LIKE.test(part) &&
+        !/\|/.test(part) &&
+        !/^\s*[-*•]\s/.test(part),
+    );
   let best = "";
   let bestScore = -Infinity;
   for (const part of parts) {
