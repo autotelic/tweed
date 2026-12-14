@@ -323,10 +323,10 @@
   };
 
   const ACTION_TITLES = {
-    prompt: "Reply — send a prompt to this session",
-    continue: "Repost — tell the session to keep going",
-    approve: "Like — approve and proceed",
-    fork: "Share — fork this session",
+    prompt: "Reply — tell it what to do next",
+    continue: "Repost — keep cooking",
+    approve: "Like — approve, ship it",
+    fork: "Share — fork this timeline",
   };
 
   const SHEET_LABELS = {
@@ -682,10 +682,11 @@
     return svg;
   };
 
-  const renderTemplateCard = (item, template) => {
+  const renderTemplateCard = (item, template, replyTo = null) => {
     const cell = el("div", "tweed-cell");
     cell.dataset.tweedId = item.id;
     cell.dataset.harness = item.source;
+    if (replyTo) cell.classList.add("tweed-joined");
     if (template.separator) cell.style.setProperty("--tweed-separator", template.separator);
 
     const article = template.article.cloneNode(true);
@@ -701,6 +702,16 @@
       if (container && container !== article) container.remove();
     });
     article.querySelector('button[aria-label="More"]')?.remove();
+    // Strip any native reply-to line from the template tweet; we add our own
+    // joining the card to the host tweet above it (see below).
+    article.querySelectorAll("div, span").forEach((node) => {
+      if (
+        node.children.length <= 2 &&
+        /^Replying to @/.test((node.textContent || "").trim())
+      ) {
+        node.remove();
+      }
+    });
     article.querySelectorAll("button").forEach((button) => {
       const label = (button.textContent || "").trim().toLowerCase();
       if (label === "show more" || label === "show less" || label === "translate post") {
@@ -765,6 +776,17 @@
       if (item.quoted && text.parentElement) {
         text.parentElement.insertBefore(renderQuoted(item.quoted), text.nextSibling);
       }
+    }
+    // The joke, made structural: this card is a reply to the real tweet the
+    // host cell is showing. Say so, in X's own format, so the thread line
+    // joining the two reads as intentional instead of broken.
+    if (replyTo && text) {
+      const line = el("div", "tweed-reply-to");
+      line.appendChild(document.createTextNode("Replying to "));
+      line.appendChild(el("span", "tweed-reply-handle", replyTo));
+      const block =
+        text.parentElement && text.parentElement !== article ? text.parentElement : text;
+      block.before(line);
     }
 
     // X leaves media/card shells behind as empty aspect-ratio boxes after the
@@ -851,8 +873,8 @@
       if (old) old.replaceWith(harnessLogo(item.source));
       else (grok.querySelector("div") ?? grok).appendChild(harnessLogo(item.source));
       grok.classList.add("tweed-harness-button");
-      grok.setAttribute("aria-label", `${item.source} session`);
-      grok.setAttribute("title", `${item.source} session · ${item.status}`);
+      grok.setAttribute("aria-label", `${item.source} lives here`);
+      grok.setAttribute("title", `${item.source} lives here · ${item.status}`);
       const logo = grok.querySelector("svg");
       if (logo) {
         grok.addEventListener("mouseenter", () => {
@@ -890,17 +912,18 @@
     return cell;
   };
 
-  const renderCard = (item) => {
+  const renderCard = (item, replyTo = null) => {
     if (state.template === null) state.template = captureTemplate();
-    if (state.template !== null) return renderTemplateCard(item, state.template);
-    return renderCustomCard(item);
+    if (state.template !== null) return renderTemplateCard(item, state.template, replyTo);
+    return renderCustomCard(item, replyTo);
   };
 
-  const renderCustomCard = (item) => {
+  const renderCustomCard = (item, replyTo = null) => {
     const cell = el("div", "tweed-cell");
     cell.dataset.tweedId = item.id;
     cell.dataset.harness = item.source;
     cell.dataset.tweedFallback = "1";
+    if (replyTo) cell.classList.add("tweed-joined");
     if (state.template?.separator) {
       cell.style.setProperty("--tweed-separator", state.template.separator);
     }
@@ -924,6 +947,12 @@
     time.dataset.timestamp = String(item.timestamp);
     line1.appendChild(time);
     ident.appendChild(line1);
+    if (replyTo) {
+      const line = el("div", "tweed-reply-to");
+      line.appendChild(document.createTextNode("Replying to "));
+      line.appendChild(el("span", "tweed-reply-handle", replyTo));
+      ident.appendChild(line);
+    }
     head.appendChild(ident);
     card.appendChild(head);
 
@@ -1013,13 +1042,24 @@
       }
 
       const cells = primary.querySelectorAll('[data-testid="cellInnerDiv"]');
+      // The card lands inside a real tweet's cell, directly under that tweet.
+      // Name it: the agent is replying to that tweet. Absurd, and it makes the
+      // visual join read as intentional.
+      const hostHandleFor = (hostCell) => {
+        const article = hostCell.querySelector(":scope article");
+        const nameEl = article?.querySelector('[data-testid="User-Name"]');
+        const handle = [...(nameEl?.querySelectorAll("span") ?? [])].find((span) =>
+          span.textContent.startsWith("@"),
+        );
+        return handle?.textContent ?? null;
+      };
       for (const cell of cells) {
         if (cell.dataset.tweedHost === "1") {
           // React may prune our node while leaving the host cell in place.
           // Reattach the same item rather than losing the post.
           if (cell.dataset.tweedItem && !cell.querySelector(".tweed-cell")) {
             const item = state.items.find((candidate) => candidate.id === cell.dataset.tweedItem);
-            if (item) cell.appendChild(renderCard(item));
+            if (item) cell.appendChild(renderCard(item, hostHandleFor(cell)));
           }
           continue;
         }
@@ -1030,7 +1070,7 @@
         const item = nextItem();
         if (item === null) break;
         cell.dataset.tweedItem = item.id;
-        cell.appendChild(renderCard(item));
+        cell.appendChild(renderCard(item, hostHandleFor(cell)));
       }
       rewriteCards();
     } finally {
