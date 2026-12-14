@@ -3,13 +3,27 @@
 .tweed-cell {
   display: block;
   width: 100%;
+  position: relative;
   font-family:
     TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;
   background: transparent;
   color: inherit;
-  box-shadow: inset 0 -1px 0 var(--tweed-separator, var(--tweed-border));
   cursor: default;
+}
+
+/* Separator above the card background, so hovering the tweet does not paint
+   over the line to the next tweet. */
+.tweed-cell::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--tweed-separator, var(--tweed-border));
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* The card is a reply to the host tweet above it (see .tweed-reply-to). No
