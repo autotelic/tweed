@@ -164,12 +164,41 @@
   const ICONS = {
     prompt:
       "M1.751 10c0-4.42 3.584-8 8.005-8h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11l-8.054 4.46v-3.69h-.067c-4.49.1-8.183-3.51-8.183-8.01zm8.005-6c-3.317 0-6.005 2.69-6.005 6 0 3.37 2.77 6.08 6.138 6.01l.351-.01h1.761v2.3l5.087-2.81c1.951-1.08 3.163-3.13 3.163-5.36 0-3.39-2.744-6.13-6.129-6.13H9.756z",
-    continue:
-      "M4.5 3.88l4.432 4.14-1.364 1.46L5.5 7.55V16c0 1.1.896 2 2 2H13v2H7.5c-2.209 0-4-1.79-4-4V7.55L1.432 9.48.068 8.02 4.5 3.88zM16.5 6H11V4h5.5c2.209 0 4 1.79 4 4v8.45l2.068-1.93 1.364 1.46-4.432 4.14-4.432-4.14 1.364-1.46 2.068 1.93V8c0-1.1-.896-2-2-2z",
+    continue: "M7 4.5v15l12.5-7.5z",
     approve:
       "M16.697 5.5c-1.222-.06-2.679.51-3.89 2.16l-.805 1.09-.806-1.09C9.984 6.01 8.526 5.44 7.304 5.5c-1.243.07-2.349.78-2.91 1.91-.552 1.12-.633 2.78.479 4.82 1.074 1.97 3.257 4.27 7.129 6.61 3.87-2.34 6.052-4.64 7.126-6.61 1.111-2.04 1.03-3.7.477-4.82-.561-1.13-1.666-1.84-2.908-1.91zm4.187 7.69c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z",
     fork:
       "M12 2.59l5.7 5.7-1.41 1.42L13 6.41V16h-2V6.41l-3.3 3.3-1.41-1.42L12 2.59zM21 15l-.02 3.51c0 1.38-1.12 2.49-2.5 2.49H5.5C4.11 21 3 19.88 3 18.5V15h2v3.5c0 .28.22.5.5.5h12.98c.28 0 .5-.22.5-.5L19 15h2z",
+  };
+
+  /** Git-branch glyph in X's outline style: fork this session. */
+  const branchIcon = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.4");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const circle = (cx, cy) => {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", String(cx));
+      c.setAttribute("cy", String(cy));
+      c.setAttribute("r", "2.6");
+      svg.appendChild(c);
+    };
+    circle(6, 5);
+    circle(18, 5);
+    circle(6, 19);
+    const path = (d) => {
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    };
+    path("M6 7.6v8.8");
+    path("M6 12c0-2.6 2.2-4.4 6-4.4h3.4");
+    return svg;
   };
 
   const ACTIVE_HEART_PATH =
@@ -180,7 +209,7 @@
 
   const verifiedBadge = (item) => {
     const wrap = el("span", "tweed-badge");
-    wrap.title = `${item.source === "pi" ? "pi" : "opencode"} session · ${item.status}`;
+    wrap.removeAttribute("title");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 22 22");
     svg.setAttribute("role", "img");
@@ -323,10 +352,10 @@
   };
 
   const ACTION_TITLES = {
-    prompt: "Reply — tell it what to do next",
-    continue: "Repost — keep cooking",
-    approve: "Like — approve, ship it",
-    fork: "Share — fork this timeline",
+    prompt: "Reply",
+    continue: "Continue",
+    approve: "Like",
+    fork: "Share",
   };
 
   const SHEET_LABELS = {
@@ -362,6 +391,11 @@
   };
 
   const icon = (name) => {
+    if (name === "fork") {
+      const svg = branchIcon();
+      svg.classList.add("tweed-icon");
+      return svg;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("aria-hidden", "true");
@@ -407,7 +441,6 @@
       const button = el("button", "tweed-action");
       button.type = "button";
       button.dataset.act = action;
-      button.title = ACTION_TITLES[action] || action;
       button.setAttribute("aria-label", ACTION_TITLES[action] || action);
       const iconWrap = el("span", "tweed-icon-wrap");
       iconWrap.appendChild(icon(action));
@@ -553,7 +586,7 @@
     const open = el("button", "tweed-sheet-action");
     open.type = "button";
     open.dataset.act = "open";
-    open.title = "Open this session in herdr";
+    open.removeAttribute("title");
     open.appendChild(el("span", "", "Open in herdr"));
     open.addEventListener("click", (event) => {
       event.preventDefault();
@@ -821,13 +854,21 @@
         const button = proto.cloneNode(true);
         button.setAttribute("data-act", action);
         button.setAttribute("aria-label", ACTION_TITLES[action] || action);
-        button.setAttribute("title", ACTION_TITLES[action] || action);
         button.removeAttribute("aria-expanded");
         button.removeAttribute("aria-haspopup");
         button.removeAttribute("data-testid");
-        if (action === "fork") {
+        if (action === "continue") {
           const path = button.querySelector("svg path");
-          if (path) path.setAttribute("d", ICONS.fork);
+          if (path) path.setAttribute("d", ICONS.continue);
+        }
+        if (action === "fork") {
+          const old = button.querySelector("svg");
+          if (old) {
+            const fresh = branchIcon();
+            fresh.setAttribute("width", old.getAttribute("width") ?? "18.75");
+            fresh.setAttribute("height", old.getAttribute("height") ?? "18.75");
+            old.replaceWith(fresh);
+          }
         }
         const holder = button.querySelector('[data-testid="app-text-transition-container"]');
         if (holder) holder.remove();
@@ -873,8 +914,8 @@
       if (old) old.replaceWith(harnessLogo(item.source));
       else (grok.querySelector("div") ?? grok).appendChild(harnessLogo(item.source));
       grok.classList.add("tweed-harness-button");
-      grok.setAttribute("aria-label", `${item.source} lives here`);
-      grok.setAttribute("title", `${item.source} lives here · ${item.status}`);
+      grok.setAttribute("aria-label", `${item.source} session`);
+      grok.removeAttribute("title");
       const logo = grok.querySelector("svg");
       if (logo) {
         grok.addEventListener("mouseenter", () => {

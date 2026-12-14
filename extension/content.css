@@ -12,24 +12,8 @@
   cursor: default;
 }
 
-/* The card is a reply to the host tweet above it: draw the thread line down
-   the avatar gutter so the join reads as a conversation, not an accident. */
-.tweed-cell.tweed-joined {
-  position: relative;
-}
-
-.tweed-cell.tweed-joined::before {
-  content: "";
-  position: absolute;
-  left: 35px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--tweed-separator, var(--tweed-border));
-  z-index: 1;
-  pointer-events: none;
-}
-
+/* The card is a reply to the host tweet above it (see .tweed-reply-to). No
+   thread line inside the card: X only draws connectors between tweets. */
 .tweed-reply-to {
   font-size: 14px;
   line-height: 18px;
