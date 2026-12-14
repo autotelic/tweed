@@ -194,7 +194,10 @@ export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
           VOICE_PACK,
           session.handoff,
         )
-        const base = pack.dropped ? handoffLine(session, beat) : pack.post || handoffLine(session, beat)
+        const base =
+          pack.dropped || pack.post.length < 20
+            ? handoffLine(session, beat)
+            : pack.post
         const fact = pack.beat.length > 0 ? pack.beat : beat
         return { session, beat: fact, base, label: pack.type }
       })
