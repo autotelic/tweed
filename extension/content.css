@@ -26,6 +26,11 @@
   z-index: 2;
 }
 
+/* Native template rows keep X's own border/separator. */
+.tweed-cell.tweed-native-row::after {
+  content: none;
+}
+
 /* The card is a reply to the host tweet above it (see .tweed-reply-to). No
    thread line inside the card: X only draws connectors between tweets. */
 .tweed-reply-to {
@@ -313,7 +318,7 @@
 }
 
 .tweed-action[data-act="hold"],
-.tweed-action[data-act="open"] {
+.tweed-action[data-act="fork"] {
   flex: 0 0 auto;
 }
 
@@ -747,6 +752,3 @@
   fill: currentColor !important;
 }
 
-.tweed-cell article:hover {
-  background-color: var(--xdm-bg-hover, rgba(255, 255, 255, 0.03));
-}

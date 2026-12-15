@@ -10,7 +10,7 @@
 (() => {
   const REFRESH_MS = 60_000;
   const SCAN_MS = 1_200;
-  const EVERY_N_CELLS = 4;
+  const EVERY_N_CELLS = 2;
 
   const state = {
     onHome: false,
@@ -760,48 +760,62 @@
   };
 
   const captureTemplate = () => {
-    const tweets = [...document.querySelectorAll('article[data-testid="tweet"]')];
-    const textOnly = tweets.filter(
-      (candidate) =>
-        candidate.querySelector(
-          '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="videoPlayer"],[data-testid="videoComponent"]',
-        ) === null,
-    );
-    const tweet = (textOnly.length > 0 ? textOnly : tweets).find(
-      (candidate) =>
-        candidate.querySelector('[data-testid="reply"]') &&
-        candidate.querySelector('[data-testid="retweet"]') &&
-        candidate.querySelector('[data-testid="like"]') &&
-        candidate.querySelector('[data-testid="bookmark"]') &&
-        candidate.querySelector('[data-testid="tweetText"]'),
-    );
-    if (!tweet) return null;
-    const cell = tweet.closest('[data-testid="cellInnerDiv"]') ?? tweet.parentElement;
-    let separator;
-    if (cell) {
-      for (const node of [cell, ...cell.querySelectorAll("*")]) {
-        const style = getComputedStyle(node);
-        if (
-          parseFloat(style.borderBottomWidth) > 0 &&
-          style.borderBottomColor !== "rgba(0, 0, 0, 0)"
-        ) {
-          separator = style.borderBottomColor;
-          break;
-        }
-      }
+    const root = document.querySelector("main") ?? document;
+    const candidates = [];
+    for (const article of root.querySelectorAll("article")) {
+      const wrapper = article.closest('div[role="article"]');
+      if (!wrapper || wrapper.querySelector(":scope > article") !== article) continue;
+      if (!article.querySelector('[id$="-author"]')) continue;
+      if (!article.querySelector('[id$="-text"]')) continue;
+      const group = article.querySelector('[role="group"]');
+      if (!group) continue;
+      if (article.querySelector("video") !== null) continue;
+      const mediaImgs = [...article.querySelectorAll("img")].some(
+        (img) => !(img.getAttribute("alt") || "").startsWith("@"),
+      );
+      if (mediaImgs) continue;
+      const reply = group.querySelector('[data-engagement-action="reply"] button');
+      const retweet = group.querySelector('[data-engagement-action="retweet"] button');
+      const like = group.querySelector('[data-engagement-action="like"] button');
+      const bookmark =
+        group.querySelector('[data-engagement-action="bookmark"] button') ??
+        group.querySelector('button[aria-label="Bookmark"]');
+      const share =
+        group.querySelector('button[data-engagement-action="share"]') ??
+        group.querySelector('button[aria-label="Share"]');
+      if (!reply || !retweet || !like || !bookmark) continue;
+      candidates.push({ article, wrapper, reply, retweet, like, bookmark, share });
     }
-    const cloneButton = (id) =>
-      tweet.querySelector(`[data-testid="${id}"]`)?.cloneNode(true) ?? null;
+    if (candidates.length === 0) return null;
+    const plain = candidates.filter(
+      (c) => c.article.querySelector('[data-slot="embedded-tweet-frame"]') === null,
+    );
+    const timed = candidates.filter((c) => c.article.querySelector('[id$="-time"]') !== null);
+    const pool = plain.length > 0 ? plain : timed.length > 0 ? timed : candidates;
+    const chosen = pool[0];
+    const wrapperStyle = getComputedStyle(chosen.wrapper);
+    const separator =
+      wrapperStyle.borderBottomColor !== "rgba(0, 0, 0, 0)"
+        ? wrapperStyle.borderBottomColor
+        : undefined;
+    const cloneButton = (node) => node?.cloneNode(true) ?? null;
     return {
-      article: tweet.cloneNode(true),
+      row: chosen.wrapper.cloneNode(true),
       buttons: {
-        prompt: cloneButton("reply"),
-        continue: cloneButton("retweet"),
-        approve: cloneButton("like"),
-        fork: cloneButton("bookmark"),
+        prompt: cloneButton(chosen.reply),
+        continue: cloneButton(chosen.retweet),
+        approve: cloneButton(chosen.like),
+        inspect: cloneButton(chosen.bookmark),
+        hold: cloneButton(chosen.bookmark),
+        fork: cloneButton(chosen.share ?? chosen.bookmark),
+        open: cloneButton(chosen.bookmark),
       },
       verified:
-        document.querySelector('svg[data-testid="icon-verified"]')?.cloneNode(true) ?? null,
+        document
+          .querySelector(
+            'button[aria-label="Verified account"] svg, svg[aria-label="Verified account"]',
+          )
+          ?.cloneNode(true) ?? null,
       separator,
     };
   };
@@ -896,6 +910,10 @@
           dismissItem(item, cell);
           return;
         }
+        if (action === "inspect") {
+          openSheet(item);
+          return;
+        }
         if (interactionActive(item, action)) {
           setNote(cell, `already ${ACTION_DONE[action] || action}`, "ok");
           return;
@@ -905,7 +923,7 @@
       menu.appendChild(entry);
     };
     const row = new Set(item.actions);
-    for (const action of ["continue", "fork"]) {
+    for (const action of ["inspect", "continue", "fork"]) {
       if (!row.has(action)) addItem(action);
     }
     addItem("dismiss");
@@ -947,28 +965,23 @@
     const cell = el("div", "tweed-cell");
     cell.dataset.tweedId = item.id;
     cell.dataset.harness = item.source;
+    cell.classList.add("tweed-native-row");
     if (replyTo) cell.classList.add("tweed-joined");
     if (template.separator) cell.style.setProperty("--tweed-separator", template.separator);
 
-    const article = template.article.cloneNode(true);
+    const row = template.row.cloneNode(true);
+    const article = row.querySelector("article") ?? row;
+    row.removeAttribute("aria-labelledby");
     article.removeAttribute("aria-labelledby");
-    article.removeAttribute("data-testid");
-    article
+    row.querySelectorAll('[data-slot="embedded-tweet-frame"]').forEach((node) => node.remove());
+
+    row
       .querySelectorAll(
-        '[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-testid="socialContext"],[data-testid="videoPlayer"],[data-testid="videoComponent"],[data-testid="tweetMedia"],[data-testid="previewInterstitial"],[data-testid="media"]',
+        'video, [data-testid="tweetPhoto"], [data-testid="card.wrapper"], [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="tweetMedia"], [data-testid="previewInterstitial"], [data-testid="media"]',
       )
       .forEach((node) => node.remove());
-    article.querySelectorAll('div[role="link"]').forEach((link) => {
-      const container = link.closest("[aria-labelledby]");
-      if (container && container !== article) container.remove();
-    });
-    // Strip any native reply-to line from the template tweet; we add our own
-    // joining the card to the host tweet above it (see below).
-    article.querySelectorAll("div, span").forEach((node) => {
-      if (
-        node.children.length <= 2 &&
-        /^Replying to @/.test((node.textContent || "").trim())
-      ) {
+    row.querySelectorAll("div, span").forEach((node) => {
+      if (node.children.length <= 2 && /^Replying to @/.test((node.textContent || "").trim())) {
         node.remove();
       }
     });
@@ -979,107 +992,68 @@
       }
     });
 
-    const avatarContainer = article.querySelector('[data-testid="Tweet-User-Avatar"]');
-    const avatarBox =
-      avatarContainer?.querySelector('div[style*="width"]') ?? avatarContainer;
+    const avatarBox = article.querySelector('[data-post-avatar="true"]');
     if (avatarBox) {
       avatarBox.replaceChildren();
       const avatar = el("div", "tweed-template-avatar");
-      avatar.style.cssText = `width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
+      avatar.style.cssText = `width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px;background:linear-gradient(135deg,hsl(${item.author.hue},72%,55%),hsl(${(item.author.hue + 42) % 360},76%,43%))`;
       avatar.textContent = avatarEmoji(item);
       avatarBox.appendChild(avatar);
     }
-
-    // The clone should carry text and controls only: no media, no blank
-    // image shells, no emoji images.
     article.querySelectorAll("img").forEach((img) => img.remove());
-    article.querySelectorAll('[style*="background-image"]').forEach((node) => {
-      if (node.closest(".tweed-template-avatar") === null) {
-        node.style.backgroundImage = "none";
-        if (node.textContent.trim().length === 0 && node.childElementCount === 0) {
-          node.remove();
-        }
-      }
-    });
 
-    const name = article.querySelector('[data-testid="User-Name"]');
-    if (name) {
-      name.querySelectorAll('svg[data-testid="icon-verified"]').forEach((node) => node.remove());
-      const spans = [...name.querySelectorAll("span")];
-      if (spans[0]) spans[0].textContent = item.author.name;
-      const handle = spans.find((span) => span.textContent.startsWith("@"));
-      if (handle) handle.textContent = item.author.handle;
-      const time = name.querySelector("time");
-      if (time) {
-        time.textContent = timeAgo(item.timestamp);
-        time.setAttribute("datetime", new Date(item.timestamp).toISOString());
-      }
+    const author = article.querySelector('[id$="-author"]');
+    if (author) {
+      author.querySelectorAll('[aria-label="Verified account"]').forEach((node) => node.remove());
+      const nameEl = [...author.querySelectorAll("div")].find(
+        (node) =>
+          node.children.length === 0 &&
+          node.textContent.trim().length > 0 &&
+          !node.textContent.trim().startsWith("@"),
+      );
+      if (nameEl) nameEl.textContent = item.author.name;
+      const handleEl = [...author.querySelectorAll("span, div")]
+        .filter(
+          (node) => node.children.length === 0 && (node.textContent || "").trim().startsWith("@"),
+        )
+        .pop();
+      if (handleEl) handleEl.textContent = item.author.handle;
       const badge = makeVerified(item, template);
-      const nameLink = name.querySelector("a");
-      const badgeSlot = [...name.querySelectorAll('div[dir="ltr"]')].find(
-        (div) => div.textContent.trim() === "" && div.querySelector("span") !== null,
-      );
-      if (badgeSlot) {
-        const target = badgeSlot.querySelector("span") ?? badgeSlot;
-        target.replaceChildren(badge);
-      } else if (nameLink) {
-        nameLink.insertAdjacentElement("afterend", badge);
-      } else {
-        name.prepend(badge);
-      }
+      const nameSpan = nameEl?.closest("a")?.parentElement ?? nameEl;
+      if (nameSpan?.parentElement) nameSpan.insertAdjacentElement("afterend", badge);
+      else author.prepend(badge);
     }
 
-    const text = article.querySelector('[data-testid="tweetText"]');
-    if (text) {
-      text.dataset.tweedText = "1";
-      text.textContent = item.text;
-      if (item.quoted && text.parentElement) {
-        text.parentElement.insertBefore(renderQuoted(item.quoted), text.nextSibling);
-      }
-    }
-    // The joke, made structural: this card is a reply to the real tweet the
-    // host cell is showing. Say so, in X's own format, so the thread line
-    // joining the two reads as intentional instead of broken.
-    if (replyTo && text) {
-      const line = el("div", "tweed-reply-to");
-      line.appendChild(document.createTextNode("Replying to "));
-      line.appendChild(el("span", "tweed-reply-handle", replyTo));
-      const block =
-        text.parentElement && text.parentElement !== article ? text.parentElement : text;
-      block.before(line);
+    const timeEl = article.querySelector('[id$="-time"]');
+    if (timeEl) {
+      timeEl.textContent = timeAgo(item.timestamp);
+      timeEl.setAttribute("datetime", new Date(item.timestamp).toISOString());
+      timeEl.removeAttribute("href");
     }
 
-    // X leaves media/card shells behind as empty aspect-ratio boxes after the
-    // image is removed. Drop any aria-labelledby wrapper or responsive
-    // placeholder that has no text left.
-    for (const node of article.querySelectorAll("[aria-labelledby]")) {
-      if ((node.textContent || "").trim().length === 0) node.remove();
+    const textSpan = article.querySelector('[id$="-text"]');
+    const textBlock = textSpan?.parentElement ?? textSpan;
+    if (textSpan) {
+      textSpan.dataset.tweedText = "1";
+      textSpan.textContent = item.text;
     }
-    for (const node of article.querySelectorAll('[style*="padding-bottom"]')) {
-      if (node.closest(".tweed-template-avatar")) continue;
-      const block = node.closest(
-        '[aria-labelledby], [role="link"], [data-testid="card.wrapper"], [data-testid="tweetPhoto"]',
-      );
-      if (block && block !== article && (block.textContent || "").trim().length === 0) {
-        block.remove();
-      } else if ((node.textContent || "").trim().length === 0) {
-        node.remove();
+    if (textBlock) {
+      if (replyTo) {
+        const line = el("div", "tweed-reply-to");
+        line.appendChild(document.createTextNode("Replying to "));
+        line.appendChild(el("span", "tweed-reply-handle", replyTo));
+        textBlock.before(line);
       }
-    }
-    for (const node of article.querySelectorAll('[role="link"]')) {
-      if ((node.textContent || "").trim().length === 0 && node.querySelector("img") === null) {
-        node.remove();
-      }
+      if (item.quoted) textBlock.insertAdjacentElement("afterend", renderQuoted(item.quoted));
     }
 
-    const group = article.querySelector('div[role="group"]');
+    const group = article.querySelector('[role="group"]');
     if (group) {
       group.replaceChildren();
+      group.removeAttribute("aria-label");
+      group.style.gap = "4px";
       for (const [index, action] of item.actions.entries()) {
-        // The template only gives us reply / retweet / like / bookmark. Clone
-        // the bookmark button for the slots X doesn't give us and swap the
-        // glyph, so every slot keeps X's real button chrome.
-        const proto = template.buttons[action] ?? template.buttons.fork;
+        const proto = template.buttons[action] ?? template.buttons.fork ?? template.buttons.hold;
         if (!proto) continue;
         const button = proto.cloneNode(true);
         button.setAttribute("data-act", action);
@@ -1090,25 +1064,40 @@
           button.title =
             item.source === "pi" ? "Open pi session in herdr" : "Open opencode session";
         }
-        button.removeAttribute("aria-expanded");
-        button.removeAttribute("aria-haspopup");
-        button.removeAttribute("data-testid");
-        const old = button.querySelector("svg");
-        let fresh = null;
-        if (action === "continue" || action === "inspect" || action === "hold") {
-          fresh = icon(action);
-        } else if (action === "fork") {
-          fresh = branchIcon();
-        } else if (action === "open") {
-          fresh = harnessLogo(item.source);
+        for (const attr of [
+          "aria-expanded",
+          "aria-haspopup",
+          "aria-pressed",
+          "data-testid",
+          "data-engagement-action",
+          "data-base-ui-tooltip-trigger",
+          "data-slot",
+          "id",
+        ]) {
+          button.removeAttribute(attr);
         }
+        const old = button.querySelector("svg");
+        if (old) {
+          const holder = old.parentElement;
+          if (holder) {
+            for (const child of [...holder.children]) if (child !== old) child.remove();
+          }
+          for (const child of [...button.children]) {
+            if (child !== holder && child !== old && !child.contains(old)) child.remove();
+          }
+        }
+        let fresh = null;
+        if (action === "prompt") fresh = icon("prompt");
+        else if (action === "approve") fresh = icon("approve");
+        else if (action === "continue" || action === "inspect") fresh = icon(action);
+        else if (action === "hold") fresh = icon("hold");
+        else if (action === "fork") fresh = branchIcon();
+        else if (action === "open") fresh = harnessLogo(item.source);
         if (old && fresh) {
-          fresh.setAttribute("width", old.getAttribute("width") ?? "18.75");
-          fresh.setAttribute("height", old.getAttribute("height") ?? "18.75");
+          fresh.setAttribute("width", "18.75");
+          fresh.setAttribute("height", "18.75");
           old.replaceWith(fresh);
         }
-        const holder = button.querySelector('[data-testid="app-text-transition-container"]');
-        if (holder) holder.remove();
         const hoverColor = ACTION_COLORS[action] ?? "rgb(40, 155, 233)";
         const svg = button.querySelector("svg");
         if (svg) {
@@ -1155,21 +1144,21 @@
       }
     }
 
-    article.addEventListener("click", (event) => {
+    row.addEventListener("click", (event) => {
       if (event.target.closest("button, a, textarea, input")) return;
       openSheet(item);
     });
 
-    article.querySelectorAll("a").forEach((anchor) => {
+    row.querySelectorAll("a").forEach((anchor) => {
       anchor.removeAttribute("href");
       anchor.removeAttribute("role");
       anchor.removeAttribute("tabindex");
     });
-    article.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
-    article.querySelectorAll("[data-testid]").forEach((node) => node.removeAttribute("data-testid"));
+    row.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+    row.querySelectorAll("[data-testid]").forEach((node) => node.removeAttribute("data-testid"));
 
-    cell.appendChild(article);
-    attachTopControls(cell, item, article);
+    cell.appendChild(row);
+    attachTopControls(cell, item, row);
     renderComposer(cell, item);
     const note = el("div", "tweed-note");
     note.hidden = true;
@@ -1294,12 +1283,8 @@
     if (!state.onHome || state.scanning) return;
     state.scanning = true;
     try {
-      const primary = document.querySelector('[data-testid="primaryColumn"]');
-      if (!primary) return;
-
-      // Reuse a real tweet's DOM/classes for layout and colors. On the first
-      // scan the timeline often has cells but no article yet, so wait briefly
-      // rather than locking in the fallback renderer forever.
+      const root = document.querySelector("main") ?? document.body;
+      if (!root) return;
       if (state.template === null) state.template = captureTemplate();
       if (
         state.template !== null &&
@@ -1309,39 +1294,49 @@
       }
       if (state.template === null) {
         if (state.firstScanAt === undefined) state.firstScanAt = Date.now();
-        if (Date.now() - state.firstScanAt < 5000) return;
+        if (Date.now() - state.firstScanAt < 7000) return;
       }
-
-      const cells = primary.querySelectorAll('[data-testid="cellInnerDiv"]');
-      // The card lands inside a real tweet's cell, directly under that tweet.
-      // Name it: the agent is replying to that tweet. Absurd, and it makes the
-      // visual join read as intentional.
-      const hostHandleFor = (hostCell) => {
-        const article = hostCell.querySelector(":scope article");
-        const nameEl = article?.querySelector('[data-testid="User-Name"]');
-        const handle = [...(nameEl?.querySelectorAll("span") ?? [])].find((span) =>
-          span.textContent.startsWith("@"),
+      const wrappers = [...root.querySelectorAll('div[role="article"]')].filter((wrapper) => {
+        const article = wrapper.querySelector(":scope > article");
+        if (!article) return false;
+        return (
+          article.querySelector('[id$="-author"]') !== null &&
+          article.querySelector('[id$="-text"]') !== null &&
+          article.querySelector('[role="group"]') !== null
         );
-        return handle?.textContent ?? null;
+      });
+      const hostHandleFor = (wrapper) => {
+        const author = wrapper.querySelector(':scope > article [id$="-author"]');
+        const text = author?.textContent || "";
+        const match = text.match(/@[A-Za-z0-9_]+/);
+        return match ? match[0] : null;
       };
-      for (const cell of cells) {
-        if (cell.dataset.tweedHost === "1") {
-          // React may prune our node while leaving the host cell in place.
-          // Reattach the same item rather than losing the post.
-          if (cell.dataset.tweedItem && !cell.querySelector(".tweed-cell")) {
-            const item = state.items.find((candidate) => candidate.id === cell.dataset.tweedItem);
-            if (item && !isDismissed(item)) cell.appendChild(renderCard(item, hostHandleFor(cell)));
+      for (const wrapper of wrappers) {
+        const parent = wrapper.parentElement;
+        if (!parent) continue;
+        if (wrapper.dataset.tweedHost === "1") {
+          if (wrapper.dataset.tweedItem) {
+            const existing = parent.querySelector(
+              `:scope > .tweed-cell[data-tweed-id="${wrapper.dataset.tweedItem}"]`,
+            );
+            if (!existing) {
+              const item = state.items.find(
+                (candidate) => candidate.id === wrapper.dataset.tweedItem,
+              );
+              if (item && !isDismissed(item)) {
+                parent.appendChild(renderCard(item, hostHandleFor(wrapper)));
+              }
+            }
           }
           continue;
         }
-        if (cell.querySelector("article") === null) continue;
-        cell.dataset.tweedHost = "1";
+        wrapper.dataset.tweedHost = "1";
         state.scanned += 1;
         if (state.scanned % EVERY_N_CELLS !== 0) continue;
         const item = nextItem();
         if (item === null) break;
-        cell.dataset.tweedItem = item.id;
-        cell.appendChild(renderCard(item, hostHandleFor(cell)));
+        wrapper.dataset.tweedItem = item.id;
+        parent.appendChild(renderCard(item, hostHandleFor(wrapper)));
       }
       rewriteCards();
     } finally {

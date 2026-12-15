@@ -96,12 +96,10 @@ const fallbackPost = (session: SessionSnapshot): GeneratedPost => ({
       : null,
 })
 
-const rowActionsFor = (handoff: SessionSnapshot["handoff"]): FeedItem["actions"] => {
-  const second =
-    handoff === "question" || handoff === "approval" || handoff === "finished"
-      ? "fork"
-      : "continue"
-  return ["prompt", second, "approve", "inspect", "hold", "open"]
+const rowActionsFor = (): FeedItem["actions"] => {
+  // New X row: reply, repost, like, Grok, bookmark, share. Map by analogy:
+  // Reply, Continue, Approve, harness mark (Grok), Hold, Fork (share).
+  return ["prompt", "continue", "approve", "open", "hold", "fork"]
 }
 
 const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): FeedItem => ({
@@ -133,7 +131,7 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): 
   // Six immutable X row slots: reply, repost, like, views, bookmark, Grok.
   // Slot 2 picks Continue or Fork by what the handoff needs; slot 6 is the
   // harness mark in the Grok position. Everything else lives in the More menu.
-  actions: rowActionsFor(session.handoff),
+  actions: rowActionsFor(),
 })
 
 export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>
