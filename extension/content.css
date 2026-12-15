@@ -313,7 +313,7 @@
 }
 
 .tweed-action[data-act="hold"],
-.tweed-action[data-act="fork"] {
+.tweed-action[data-act="open"] {
   flex: 0 0 auto;
 }
 
@@ -685,6 +685,50 @@
 
 .tweed-top-button svg {
   flex: none;
+}
+
+.tweed-menu {
+  position: absolute;
+  top: 46px;
+  right: 10px;
+  z-index: 20;
+  min-width: 220px;
+  padding: 4px 0;
+  background: var(--tweed-bg, #000);
+  border: 1px solid var(--tweed-border);
+  border-radius: 14px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.tweed-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--tweed-text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tweed-menu-item:hover {
+  background: var(--tweed-chip-hover);
+}
+
+.tweed-menu-icon {
+  display: inline-flex;
+  color: var(--tweed-muted);
+}
+
+.tweed-menu-icon svg {
+  width: 18.75px;
+  height: 18.75px;
 }
 
 .tweed-cell.tweed-dismissing {

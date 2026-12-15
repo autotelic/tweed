@@ -438,6 +438,7 @@
     inspect: "Inspect",
     hold: "Hold",
     fork: "Fork",
+    open: "Open session",
   };
 
   const ACTION_HINTS = {
@@ -447,6 +448,7 @@
     inspect: "View session details",
     hold: "Park this handoff for later",
     fork: "Branch this session",
+    open: "Open the live agent session",
     dismiss: "Hide this session from the feed",
   };
 
@@ -457,6 +459,7 @@
     inspect: "Inspect",
     hold: "Hold",
     fork: "Fork",
+    open: "Open session",
   };
 
   const harnessLogo = (source) => {
@@ -535,10 +538,18 @@
       const button = el("button", "tweed-action");
       button.type = "button";
       button.dataset.act = action;
-      button.setAttribute("aria-label", ACTION_TITLES[action] || action);
-      button.title = ACTION_HINTS[action] || "";
+      button.setAttribute(
+        "aria-label",
+        action === "open" ? `${item.source} session` : ACTION_TITLES[action] || action,
+      );
+      button.title =
+        action === "open"
+          ? item.source === "pi"
+            ? "Open pi session in herdr"
+            : "Open opencode session"
+          : ACTION_HINTS[action] || "";
       const iconWrap = el("span", "tweed-icon-wrap");
-      iconWrap.appendChild(icon(action));
+      iconWrap.appendChild(action === "open" ? harnessLogo(item.source) : icon(action));
       button.appendChild(iconWrap);
       button.addEventListener("click", (event) => {
         event.preventDefault();
@@ -662,7 +673,9 @@
     }
 
     const actions = el("div", "tweed-sheet-actions");
-    for (const action of item.actions.filter((name) => name !== "inspect" && name !== "hold")) {
+    for (const action of item.actions.filter(
+      (name) => name !== "inspect" && name !== "hold" && name !== "open",
+    )) {
       const button = el("button", "tweed-sheet-action");
       button.type = "button";
       button.dataset.act = action;
@@ -691,8 +704,12 @@
     const open = el("button", "tweed-sheet-action");
     open.type = "button";
     open.dataset.act = "open";
-    open.removeAttribute("title");
-    open.appendChild(el("span", "", "Open in herdr"));
+    open.setAttribute("aria-label", "Open session");
+    open.title =
+      item.source === "pi" ? "Open pi session in herdr" : "Open opencode session";
+    open.appendChild(
+      el("span", "", item.source === "pi" ? "Open in herdr" : "Open in opencode"),
+    );
     open.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -820,9 +837,88 @@
     return svg;
   };
 
-  // Top-right controls: dismiss this handoff from the feed, and the harness
-  // mark that opens the live session (pi in herdr, opencode in opencode).
-  // Built here so every card has them regardless of what X's template renders.
+  const dotsIcon = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "18.75");
+    svg.setAttribute("height", "18.75");
+    svg.setAttribute("aria-hidden", "true");
+    for (const cx of [5, 12, 19]) {
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", String(cx));
+      dot.setAttribute("cy", "12");
+      dot.setAttribute("r", "1.8");
+      dot.setAttribute("fill", "currentColor");
+      svg.appendChild(dot);
+    }
+    return svg;
+  };
+
+  // Slot 7: the top-right More / hamburger menu. It reveals the actions that
+  // are not in the six row slots (the other of Continue/Fork, plus Dismiss).
+  const toggleMenu = (cell, item) => {
+    const alreadyOpen = cell.querySelector(".tweed-menu");
+    document.querySelectorAll(".tweed-menu").forEach((menu) => menu.remove());
+    if (alreadyOpen) return;
+    const menu = el("div", "tweed-menu");
+    menu.setAttribute("role", "menu");
+    const close = () => {
+      menu.remove();
+      document.removeEventListener("click", onDocClick, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onDocClick = (event) => {
+      if (menu.contains(event.target) || event.target.closest(".tweed-more-button")) return;
+      close();
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") close();
+    };
+    const addItem = (action) => {
+      const entry = el("button", "tweed-menu-item");
+      entry.type = "button";
+      entry.dataset.menuAct = action;
+      entry.setAttribute("role", "menuitem");
+      entry.title = ACTION_HINTS[action] || "";
+      const iconWrap = el("span", "tweed-menu-icon");
+      iconWrap.appendChild(action === "fork" ? branchIcon() : icon(action));
+      const label =
+        action === "dismiss"
+          ? "Dismiss from feed"
+          : ACTION_TITLES[action] || action;
+      entry.append(iconWrap, el("span", "tweed-menu-label", label));
+      entry.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        if (action === "dismiss") {
+          dismissItem(item, cell);
+          return;
+        }
+        if (interactionActive(item, action)) {
+          setNote(cell, `already ${ACTION_DONE[action] || action}`, "ok");
+          return;
+        }
+        sendAction(cell, item, action);
+      });
+      menu.appendChild(entry);
+    };
+    const row = new Set(item.actions);
+    for (const action of ["continue", "fork"]) {
+      if (!row.has(action)) addItem(action);
+    }
+    addItem("dismiss");
+    cell.appendChild(menu);
+    setTimeout(() => {
+      document.addEventListener("click", onDocClick, true);
+      document.addEventListener("keydown", onKey, true);
+    }, 0);
+  };
+
+  // Top-right control: the seventh slot, a More button for the remaining
+  // actions. Native X top-right buttons live outside the cloned article; our
+  // own button keeps the slot consistent on every card.
   const attachTopControls = (cell, item, article) => {
     if (article) {
       article
@@ -832,30 +928,18 @@
         .forEach((node) => node.remove());
     }
     const controls = el("div", "tweed-top-controls");
-    const dismiss = document.createElement("button");
-    dismiss.type = "button";
-    dismiss.className = "tweed-top-button";
-    dismiss.setAttribute("aria-label", "Dismiss");
-    dismiss.title = ACTION_HINTS.dismiss;
-    dismiss.appendChild(icon("dismiss"));
-    dismiss.addEventListener("click", (event) => {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "tweed-top-button tweed-more-button";
+    more.setAttribute("aria-label", "More");
+    more.title = "More options";
+    more.appendChild(dotsIcon());
+    more.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      dismissItem(item, cell);
+      toggleMenu(cell, item);
     });
-    const harness = document.createElement("button");
-    harness.type = "button";
-    harness.className = "tweed-top-button";
-    harness.setAttribute("aria-label", `${item.source} session`);
-    harness.title =
-      item.source === "pi" ? "Open pi session in herdr" : "Open opencode session";
-    harness.appendChild(harnessLogo(item.source));
-    harness.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      sendAction(cell, item, "open");
-    });
-    controls.append(dismiss, harness);
+    controls.appendChild(more);
     cell.appendChild(controls);
   };
 
@@ -991,7 +1075,7 @@
     const group = article.querySelector('div[role="group"]');
     if (group) {
       group.replaceChildren();
-      for (const action of item.actions) {
+      for (const [index, action] of item.actions.entries()) {
         // The template only gives us reply / retweet / like / bookmark. Clone
         // the bookmark button for the slots X doesn't give us and swap the
         // glyph, so every slot keeps X's real button chrome.
@@ -1001,13 +1085,24 @@
         button.setAttribute("data-act", action);
         button.setAttribute("aria-label", ACTION_TITLES[action] || action);
         button.title = ACTION_HINTS[action] || "";
+        if (action === "open") {
+          button.setAttribute("aria-label", `${item.source} session`);
+          button.title =
+            item.source === "pi" ? "Open pi session in herdr" : "Open opencode session";
+        }
         button.removeAttribute("aria-expanded");
         button.removeAttribute("aria-haspopup");
         button.removeAttribute("data-testid");
         const old = button.querySelector("svg");
-        const iconName = action === "fork" ? "fork" : action;
-        if (old && (action === "continue" || action === "inspect" || action === "hold" || action === "fork")) {
-          const fresh = action === "fork" ? branchIcon() : icon(iconName);
+        let fresh = null;
+        if (action === "continue" || action === "inspect" || action === "hold") {
+          fresh = icon(action);
+        } else if (action === "fork") {
+          fresh = branchIcon();
+        } else if (action === "open") {
+          fresh = harnessLogo(item.source);
+        }
+        if (old && fresh) {
           fresh.setAttribute("width", old.getAttribute("width") ?? "18.75");
           fresh.setAttribute("height", old.getAttribute("height") ?? "18.75");
           old.replaceWith(fresh);
@@ -1048,11 +1143,11 @@
           }
           sendAction(cell, item, action);
         });
-        const tail = action === "hold" || action === "fork";
+        const tail = index >= 4;
         const slot = document.createElement("div");
         slot.className = tail ? "tweed-slot tweed-slot-tail" : "tweed-slot";
         slot.style.cssText = tail
-          ? `display:flex;align-items:center;flex:0 0 auto;${action === "hold" ? "margin-right:7px;" : ""}`
+          ? `display:flex;align-items:center;flex:0 0 auto;${index === 4 ? "margin-right:7px;" : ""}`
           : "display:flex;align-items:center;flex:1 1 0%;min-width:0;";
         slot.appendChild(button);
         group.appendChild(slot);

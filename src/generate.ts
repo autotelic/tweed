@@ -96,6 +96,14 @@ const fallbackPost = (session: SessionSnapshot): GeneratedPost => ({
       : null,
 })
 
+const rowActionsFor = (handoff: SessionSnapshot["handoff"]): FeedItem["actions"] => {
+  const second =
+    handoff === "question" || handoff === "approval" || handoff === "finished"
+      ? "fork"
+      : "continue"
+  return ["prompt", second, "approve", "inspect", "hold", "open"]
+}
+
 const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): FeedItem => ({
   id: `tw_${hash(`${session.key}:${post.text}`).slice(0, 12)}`,
   sessionKey: session.key,
@@ -122,9 +130,10 @@ const toItem = (session: SessionSnapshot, post: GeneratedPost, spark?: string): 
     messages: session.messageCount,
     tools: session.toolCount,
   },
-  // The six X slots, in order: reply, repost, like, views, bookmark, share.
-  // Each keeps its X position; the agent meaning is what changes.
-  actions: ["prompt", "continue", "approve", "inspect", "hold", "fork"],
+  // Six immutable X row slots: reply, repost, like, views, bookmark, Grok.
+  // Slot 2 picks Continue or Fork by what the handoff needs; slot 6 is the
+  // harness mark in the Grok position. Everything else lives in the More menu.
+  actions: rowActionsFor(session.handoff),
 })
 
 export const generateFeed = (cfg: TweedConfig): Effect.Effect<Feed> =>

@@ -66,6 +66,19 @@ const runHerdr = async (cfg: TweedConfig, args: ReadonlyArray<string>): Promise<
   return { code, stdout, stderr, json }
 }
 
+/** Bring the Herdr window to the front after focusing a tab. */
+const activateHerdr = async (): Promise<void> => {
+  try {
+    const proc = Bun.spawn(["osascript", "-e", 'tell application "Herdr" to activate'], {
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    await proc.exited
+  } catch {
+    // Best effort: the tab is still focused in the server if activation fails.
+  }
+}
+
 /** Match a session to its live herdr pane, or open a new tab for it. */
 const openInHerdr = (
   cfg: TweedConfig,
@@ -106,6 +119,7 @@ const openInHerdr = (
         if (focused.code !== 0) {
           throw new ActionError(focused.stderr.trim() || "could not focus the herdr tab")
         }
+        await activateHerdr()
         return { ok: true, message: `focused herdr ${match.tab_id}` }
       }
 
@@ -165,6 +179,7 @@ const openInHerdr = (
             (started.stderr.trim() || "could not start the session in herdr"),
         )
       }
+      await activateHerdr()
       return { ok: true, message: `opened ${item.source} in a new herdr tab` }
     },
     catch: (cause) =>
