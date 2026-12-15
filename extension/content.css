@@ -654,11 +654,17 @@
   opacity: 0.72;
 }
 
-.tweed-harness-fallback {
+.tweed-top-controls {
   position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 3;
+  top: 8px;
+  right: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tweed-top-button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -672,9 +678,19 @@
   cursor: pointer;
 }
 
-.tweed-harness-fallback svg {
-  width: 20px;
-  height: 20px;
+.tweed-top-button:hover {
+  background: var(--tweed-chip-hover);
+  color: var(--tweed-blue);
+}
+
+.tweed-top-button svg {
+  flex: none;
+}
+
+.tweed-cell.tweed-dismissing {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 220ms ease, transform 220ms ease;
 }
 
 .tweed-harness-button:hover > div {

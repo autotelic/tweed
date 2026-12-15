@@ -130,7 +130,9 @@ const openInHerdr = (
         item.source === "pi"
           ? ["--session", id]
           : ["--session", item.sessionId]
-      const started = await runHerdr(cfg, [
+      // A brand-new tab's shell takes a moment to become an available pane.
+      // Retry agent start briefly instead of failing on the first busy reply.
+      const startArgs = [
         "agent",
         "start",
         agentName,
@@ -138,11 +140,30 @@ const openInHerdr = (
         item.source,
         "--pane",
         paneId,
+        "--timeout",
+        "15000",
         "--",
         ...command,
-      ])
-      if (started.code !== 0) {
-        throw new ActionError(started.stderr.trim() || "could not start the session in herdr")
+      ]
+      let started = await runHerdr(cfg, startArgs)
+      const deadline = Date.now() + 15000
+      const busy = (run: HerdrRun): boolean =>
+        /not an available shell|agent_pane_busy|not an interactive shell|not ready/i.test(
+          `${run.stderr} ${run.stdout} ${JSON.stringify(run.json?.error ?? "")}`,
+        )
+      while (
+        (started.code !== 0 || started.json?.error !== undefined) &&
+        busy(started) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        started = await runHerdr(cfg, startArgs)
+      }
+      if (started.code !== 0 || started.json?.error !== undefined) {
+        throw new ActionError(
+          started.json?.error?.message ??
+            (started.stderr.trim() || "could not start the session in herdr"),
+        )
       }
       return { ok: true, message: `opened ${item.source} in a new herdr tab` }
     },

@@ -30,6 +30,7 @@
     byId: new Map(),
     theme: null,
     cachedFeed: false,
+    dismissed: {},
   };
 
   const send = (message) =>
@@ -190,11 +191,53 @@
     }
   };
 
+  const persistDismissed = () => {
+    try {
+      chrome.storage.local.set({ tweedDismissed: state.dismissed });
+    } catch {
+      // extension context may be gone during a reload
+    }
+  };
+
+  const loadDismissed = () => {
+    try {
+      chrome.storage.local
+        .get("tweedDismissed")
+        .then((data) => {
+          state.dismissed = data?.tweedDismissed ?? {};
+        })
+        .catch(() => {});
+    } catch {
+      // plain-page harness has no chrome.storage
+    }
+  };
+
+  const isDismissed = (item) => state.dismissed[item.sessionKey] !== undefined;
+
+  /** Dismiss ends this session in the feed: gentle fade, persisted by session. */
+  const dismissItem = (item, cell) => {
+    state.dismissed = { ...state.dismissed, [item.sessionKey]: item.timestamp ?? Date.now() };
+    persistDismissed();
+    const cells = document.querySelectorAll(`.tweed-cell[data-tweed-id="${item.id}"]`);
+    for (const card of cells) {
+      card.classList.add("tweed-dismissing");
+      const note = card.querySelector(".tweed-note");
+      if (note) {
+        note.textContent = "dismissed — off your feed";
+        note.dataset.tone = "ok";
+        note.hidden = false;
+      }
+      setTimeout(() => card.remove(), 420);
+    }
+  };
+
   const ICONS = {
     prompt:
       "M1.751 10c0-4.42 3.584-8 8.005-8h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11l-8.054 4.46v-3.69h-.067c-4.49.1-8.183-3.51-8.183-8.01zm8.005-6c-3.317 0-6.005 2.69-6.005 6 0 3.37 2.77 6.08 6.138 6.01l.351-.01h1.761v2.3l5.087-2.81c1.951-1.08 3.163-3.13 3.163-5.36 0-3.39-2.744-6.13-6.129-6.13H9.756z",
     continue: "M7 4.5v15l12.5-7.5z",
     inspect: "M3 10.5h3.5v10H3zM10.25 4.5h3.5v16h-3.5zM17.5 7.5H21v13h-3.5z",
+    dismiss:
+      "M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z",
     hold: "M4 4.5C4 3.12 5.119 2 6.5 2h11C18.881 2 20 3.12 20 4.5v18.44l-8-5.71-8 5.71V4.5zM6.5 4c-.276 0-.5.22-.5.5v14.56l6-4.29 6 4.29V4.5c0-.28-.224-.5-.5-.5h-11z",
     approve:
       "M16.697 5.5c-1.222-.06-2.679.51-3.89 2.16l-.805 1.09-.806-1.09C9.984 6.01 8.526 5.44 7.304 5.5c-1.243.07-2.349.78-2.91 1.91-.552 1.12-.633 2.78.479 4.82 1.074 1.97 3.257 4.27 7.129 6.61 3.87-2.34 6.052-4.64 7.126-6.61 1.111-2.04 1.03-3.7.477-4.82-.561-1.13-1.666-1.84-2.908-1.91zm4.187 7.69c-1.351 2.48-4.001 5.12-8.379 7.67l-.503.3-.504-.3c-4.379-2.55-7.029-5.19-8.382-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.798 2.01 1.429-1.45 3.146-2.1 4.796-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z",
@@ -357,6 +400,7 @@
     const close = el("button", "tweed-sheet-close", "×");
     close.type = "button";
     close.setAttribute("aria-label", "Close");
+    close.title = "Close";
     close.addEventListener("click", () => backdrop.remove());
     head.append(avatar, who, close);
     sheet.appendChild(head);
@@ -390,10 +434,20 @@
   const ACTION_TITLES = {
     prompt: "Reply",
     continue: "Continue",
-    approve: "Like",
+    approve: "Approve",
     inspect: "Inspect",
     hold: "Hold",
     fork: "Fork",
+  };
+
+  const ACTION_HINTS = {
+    prompt: "Send a prompt to the session",
+    continue: "Keep the session going",
+    approve: "Accept and proceed",
+    inspect: "View session details",
+    hold: "Park this handoff for later",
+    fork: "Branch this session",
+    dismiss: "Hide this session from the feed",
   };
 
   const SHEET_LABELS = {
@@ -482,6 +536,7 @@
       button.type = "button";
       button.dataset.act = action;
       button.setAttribute("aria-label", ACTION_TITLES[action] || action);
+      button.title = ACTION_HINTS[action] || "";
       const iconWrap = el("span", "tweed-icon-wrap");
       iconWrap.appendChild(icon(action));
       button.appendChild(iconWrap);
@@ -566,6 +621,7 @@
     const close = el("button", "tweed-sheet-close", "×");
     close.type = "button";
     close.setAttribute("aria-label", "Close");
+    close.title = "Close";
     close.addEventListener("click", () => backdrop.remove());
     head.append(sheetAvatar, who, close);
     sheet.appendChild(head);
@@ -611,6 +667,7 @@
       button.type = "button";
       button.dataset.act = action;
       button.setAttribute("aria-label", ACTION_TITLES[action] || action);
+      button.title = ACTION_HINTS[action] || "";
       button.appendChild(icon(action));
       button.appendChild(el("span", "", SHEET_LABELS[action] || action));
       button.addEventListener("click", (event) => {
@@ -763,6 +820,45 @@
     return svg;
   };
 
+  // Top-right controls: dismiss this handoff from the feed, and the harness
+  // mark that opens the live session (pi in herdr, opencode in opencode).
+  // Built here so every card has them regardless of what X's template renders.
+  const attachTopControls = (cell, item, article) => {
+    if (article) {
+      article
+        .querySelectorAll(
+          'button[aria-label="More"], button[aria-label="Grok actions"], button[aria-label*="Grok" i]',
+        )
+        .forEach((node) => node.remove());
+    }
+    const controls = el("div", "tweed-top-controls");
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "tweed-top-button";
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.title = ACTION_HINTS.dismiss;
+    dismiss.appendChild(icon("dismiss"));
+    dismiss.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissItem(item, cell);
+    });
+    const harness = document.createElement("button");
+    harness.type = "button";
+    harness.className = "tweed-top-button";
+    harness.setAttribute("aria-label", `${item.source} session`);
+    harness.title =
+      item.source === "pi" ? "Open pi session in herdr" : "Open opencode session";
+    harness.appendChild(harnessLogo(item.source));
+    harness.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      sendAction(cell, item, "open");
+    });
+    controls.append(dismiss, harness);
+    cell.appendChild(controls);
+  };
+
   const renderTemplateCard = (item, template, replyTo = null) => {
     const cell = el("div", "tweed-cell");
     cell.dataset.tweedId = item.id;
@@ -782,7 +878,6 @@
       const container = link.closest("[aria-labelledby]");
       if (container && container !== article) container.remove();
     });
-    const moreButton = article.querySelector('button[aria-label="More"]');
     // Strip any native reply-to line from the template tweet; we add our own
     // joining the card to the host tweet above it (see below).
     article.querySelectorAll("div, span").forEach((node) => {
@@ -905,6 +1000,7 @@
         const button = proto.cloneNode(true);
         button.setAttribute("data-act", action);
         button.setAttribute("aria-label", ACTION_TITLES[action] || action);
+        button.title = ACTION_HINTS[action] || "";
         button.removeAttribute("aria-expanded");
         button.removeAttribute("aria-haspopup");
         button.removeAttribute("data-testid");
@@ -964,42 +1060,6 @@
       }
     }
 
-    // The top-right mark is the harness type (pi / opencode). X sometimes
-    // renders it as a "Grok actions" button, sometimes leaves only the More
-    // button; use whichever exists, and create one if neither is present.
-    const grok = article.querySelector(
-      'button[aria-label="Grok actions"], button[aria-label*="Grok" i]',
-    );
-    let harness = grok ?? moreButton ?? null;
-    if (!harness) {
-      harness = document.createElement("button");
-      harness.type = "button";
-      harness.className = "tweed-harness-fallback";
-      article.appendChild(harness);
-    }
-    if (harness !== moreButton) moreButton?.remove();
-    const oldHarness = harness.querySelector("svg");
-    if (oldHarness) oldHarness.replaceWith(harnessLogo(item.source));
-    else (harness.querySelector("div") ?? harness).appendChild(harnessLogo(item.source));
-    harness.classList.add("tweed-harness-button");
-    harness.setAttribute("aria-label", `${item.source} session`);
-    harness.removeAttribute("title");
-    harness.removeAttribute("data-testid");
-    const logo = harness.querySelector("svg");
-    if (logo) {
-      harness.addEventListener("mouseenter", () => {
-        logo.style.color = "rgb(40, 155, 233)";
-      });
-      harness.addEventListener("mouseleave", () => {
-        logo.style.color = "";
-      });
-    }
-    harness.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      sendAction(cell, item, "open");
-    });
-
     article.addEventListener("click", (event) => {
       if (event.target.closest("button, a, textarea, input")) return;
       openSheet(item);
@@ -1014,6 +1074,7 @@
     article.querySelectorAll("[data-testid]").forEach((node) => node.removeAttribute("data-testid"));
 
     cell.appendChild(article);
+    attachTopControls(cell, item, article);
     renderComposer(cell, item);
     const note = el("div", "tweed-note");
     note.hidden = true;
@@ -1085,17 +1146,19 @@
     const note = el("div", "tweed-note");
     note.hidden = true;
     card.appendChild(note);
+    attachTopControls(cell, item, card);
 
     cell.addEventListener("click", (event) => event.stopPropagation());
     return cell;
   };
 
   const nextItem = () => {
-    if (state.items.length === 0) return null;
-    if (state.index >= state.items.length) return null;
-    const item = state.items[state.index];
-    state.index += 1;
-    return item;
+    while (state.index < state.items.length) {
+      const item = state.items[state.index];
+      state.index += 1;
+      if (!isDismissed(item)) return item;
+    }
+    return null;
   };
 
   const clearCards = () => {
@@ -1172,7 +1235,7 @@
           // Reattach the same item rather than losing the post.
           if (cell.dataset.tweedItem && !cell.querySelector(".tweed-cell")) {
             const item = state.items.find((candidate) => candidate.id === cell.dataset.tweedItem);
-            if (item) cell.appendChild(renderCard(item, hostHandleFor(cell)));
+            if (item && !isDismissed(item)) cell.appendChild(renderCard(item, hostHandleFor(cell)));
           }
           continue;
         }
@@ -1304,6 +1367,7 @@
   });
 
   loadInteractions();
+  loadDismissed();
   state.routeTimer = setInterval(watchRoute, 700);
   watchRoute();
 })();

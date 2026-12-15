@@ -4,6 +4,10 @@ if (params.has("reload")) {
   // is the only way to pick up content-script/CSS edits without a manual click.
   chrome.runtime.reload();
 }
+if (params.has("reset")) {
+  // ?reset=1 clears local feed state (dismissed sessions and button states).
+  chrome.storage.local.remove(["tweedDismissed", "tweedInteractions"]);
+}
 
 const send = (message) =>
   new Promise((resolve) => chrome.runtime.sendMessage(message, resolve));
@@ -40,6 +44,11 @@ const refresh = async () => {
 };
 
 document.getElementById("refresh").addEventListener("click", refresh);
+
+document.getElementById("undismiss").addEventListener("click", async () => {
+  await chrome.storage.local.remove("tweedDismissed");
+  setStatus(true, "dismissed posts restored — reload x.com");
+});
 
 document.getElementById("regenerate").addEventListener("click", async (event) => {
   const button = event.currentTarget;
