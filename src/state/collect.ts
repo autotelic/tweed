@@ -1,5 +1,4 @@
 import { Effect } from "effect"
-import { homedir } from "node:os"
 import type { TweedConfig } from "../config.ts"
 import type { SessionSnapshot } from "../schema.ts"
 import { detectHandoff, handoffRank } from "../handoff.ts"
@@ -11,8 +10,6 @@ export interface CollectResult {
   warnings: ReadonlyArray<string>
 }
 
-const home = homedir()
-
 /**
  * Test harnesses, fixtures, and throwaway benchmarks are not work worth
  * tweeting. They also poison the voice: a session about a fake token produces
@@ -20,7 +17,6 @@ const home = homedir()
  */
 const isJunk = (session: SessionSnapshot): boolean => {
   const directory = session.directory ?? ""
-  if (directory === home) return true
   if (/^(?:\/tmp|\/private\/tmp)(?:\/|$)/.test(directory)) return true
   if (/\/(?:blood-proof|bench(?:mark)?|fixtures?|sandbox|playground|testdata)(?:\/|$)/i.test(directory)) {
     return true

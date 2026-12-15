@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { homedir } from "node:os"
 import type { Author, SessionSnapshot } from "./schema.ts"
 
 export const hash = (input: string): string =>
@@ -105,6 +106,7 @@ const STOPWORDS = new Set([
 
 /** The project word from the directory: longest meaningful token. */
 const projectWord = (session: SessionSnapshot): string => {
+  if (session.directory === homedir()) return ""
   const base = (session.directory ?? "").split("/").filter((part) => part.length > 0).pop() ?? ""
   const tokens = base
     .toLowerCase()
