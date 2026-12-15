@@ -782,7 +782,7 @@
       const container = link.closest("[aria-labelledby]");
       if (container && container !== article) container.remove();
     });
-    article.querySelector('button[aria-label="More"]')?.remove();
+    const moreButton = article.querySelector('button[aria-label="More"]');
     // Strip any native reply-to line from the template tweet; we add our own
     // joining the card to the host tweet above it (see below).
     article.querySelectorAll("div, span").forEach((node) => {
@@ -964,29 +964,41 @@
       }
     }
 
-    const grok = article.querySelector('button[aria-label="Grok actions"]');
-    if (grok) {
-      const old = grok.querySelector("svg");
-      if (old) old.replaceWith(harnessLogo(item.source));
-      else (grok.querySelector("div") ?? grok).appendChild(harnessLogo(item.source));
-      grok.classList.add("tweed-harness-button");
-      grok.setAttribute("aria-label", `${item.source} session`);
-      grok.removeAttribute("title");
-      const logo = grok.querySelector("svg");
-      if (logo) {
-        grok.addEventListener("mouseenter", () => {
-          logo.style.color = "rgb(40, 155, 233)";
-        });
-        grok.addEventListener("mouseleave", () => {
-          logo.style.color = "";
-        });
-      }
-      grok.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        sendAction(cell, item, "open");
+    // The top-right mark is the harness type (pi / opencode). X sometimes
+    // renders it as a "Grok actions" button, sometimes leaves only the More
+    // button; use whichever exists, and create one if neither is present.
+    const grok = article.querySelector(
+      'button[aria-label="Grok actions"], button[aria-label*="Grok" i]',
+    );
+    let harness = grok ?? moreButton ?? null;
+    if (!harness) {
+      harness = document.createElement("button");
+      harness.type = "button";
+      harness.className = "tweed-harness-fallback";
+      article.appendChild(harness);
+    }
+    if (harness !== moreButton) moreButton?.remove();
+    const oldHarness = harness.querySelector("svg");
+    if (oldHarness) oldHarness.replaceWith(harnessLogo(item.source));
+    else (harness.querySelector("div") ?? harness).appendChild(harnessLogo(item.source));
+    harness.classList.add("tweed-harness-button");
+    harness.setAttribute("aria-label", `${item.source} session`);
+    harness.removeAttribute("title");
+    harness.removeAttribute("data-testid");
+    const logo = harness.querySelector("svg");
+    if (logo) {
+      harness.addEventListener("mouseenter", () => {
+        logo.style.color = "rgb(40, 155, 233)";
+      });
+      harness.addEventListener("mouseleave", () => {
+        logo.style.color = "";
       });
     }
+    harness.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      sendAction(cell, item, "open");
+    });
 
     article.addEventListener("click", (event) => {
       if (event.target.closest("button, a, textarea, input")) return;
