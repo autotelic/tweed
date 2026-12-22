@@ -1,0 +1,93 @@
+namespace tweed_blood
+
+priv fn copy_to_buf(mut buf: [u8], s: str) -> u32 {
+    let n: u64 = std.num.min(s.len(), buf.len())
+    let i: u64 = 0
+    while i < n {
+        buf[i] = s.byte(i)
+        i += 1
+    }
+    n.to_u32()
+}
+
+priv fn catalog_json() -> str {
+    """
+{"actions":["prompt","continue","approve","open","hold","fork"],"menu":["inspect","dismiss"],"titles":{"prompt":"Reply","continue":"Continue","approve":"Approve","inspect":"Inspect","hold":"Hold","fork":"Fork","open":"Open session","dismiss":"Dismiss"},"hints":{"prompt":"Send a prompt to the session","continue":"Keep the session going","approve":"Accept and proceed","inspect":"View session details","hold":"Park this handoff for later","fork":"Branch this session","open":"Open the live agent session","dismiss":"Hide this session from the feed"}}
+"""
+}
+
+priv fn time_text(ts_sec: u32, now_sec: u32) -> str {
+    let ts: u64 = ts_sec.to_u64()
+    let now: u64 = now_sec.to_u64()
+    let diff: u64 = if now > ts { now - ts } else { 0 }
+    let n: u64 = 0
+    let unit: str = "s"
+    if diff < 60 {
+        n = diff
+        unit = "s"
+    } else if diff < 3600 {
+        n = diff / 60
+        unit = "m"
+    } else if diff < 86400 {
+        n = diff / 3600
+        unit = "h"
+    } else {
+        n = diff / 86400
+        unit = "d"
+    }
+    "${n}${unit}"
+}
+
+priv fn emoji_for(idx: u64) -> str {
+    match idx {
+        0 => "🦀",
+        1 => "🐸",
+        2 => "👾",
+        3 => "🧠",
+        4 => "🐀",
+        5 => "🦉",
+        6 => "🐙",
+        7 => "🤖",
+        8 => "🦆",
+        9 => "🐈",
+        10 => "🫠",
+        11 => "🧌",
+        12 => "🐡",
+        13 => "🦭",
+        14 => "🍄",
+        15 => "🪱",
+        16 => "🧃",
+        17 => "🛸",
+        18 => "🦎",
+        19 => "🐝",
+        20 => "🦩",
+        _ => "🦔",
+    }
+}
+
+priv fn avatar_for(key: [u8]) -> str {
+    let h: u64 = 0
+    let i: u64 = 0
+    while i < key.len() {
+        h = (h * 131 + key[i].to_u64()) % 1000003
+        i += 1
+    }
+    emoji_for(h % 22)
+}
+
+@export("tweed_catalog")
+pub fn tweed_catalog(mut buf: [u8]) -> u32 {
+    copy_to_buf(mut buf, catalog_json())
+}
+
+@export("tweed_time_ago")
+pub fn tweed_time_ago(ts_sec: u32, now_sec: u32, mut buf: [u8]) -> u32 {
+    copy_to_buf(mut buf, time_text(ts_sec, now_sec))
+}
+
+@export("tweed_avatar")
+pub fn tweed_avatar(mut key: [u8], mut buf: [u8]) -> u32 {
+    copy_to_buf(mut buf, avatar_for(key))
+}
+
+pub fn main() -> u8 { 0 }

@@ -33,6 +33,50 @@
     dismissed: {},
   };
 
+  // Blood WASM core: compiled from extension/blood (see README there).
+  const blood = (() => {
+    try {
+      const encoded = globalThis.__TWEED_WASM_BASE64__;
+      if (typeof encoded !== "string" || encoded.length === 0) return null;
+      const binary = atob(encoded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
+      const exports = instance.exports;
+      if (exports.__wasm_call_ctors) exports.__wasm_call_ctors();
+      return exports;
+    } catch (error) {
+      console.warn("[tweed] Blood WASM unavailable", error);
+      return null;
+    }
+  })();
+
+  const bloodCall = (fn, size, ...args) => {
+    if (!blood || typeof blood[fn] !== "function") return null;
+    const ptr = blood.blood_alloc(size, 16) >>> 0;
+    if (!ptr) return null;
+    try {
+      const n = blood[fn](...args, ptr, size) >>> 0;
+      return new TextDecoder().decode(new Uint8Array(blood.memory.buffer, ptr, n));
+    } catch (error) {
+      console.warn("[tweed] Blood call failed", fn, error);
+      return null;
+    } finally {
+      blood.blood_free(ptr, size);
+    }
+  };
+
+  const bloodCatalog = (() => {
+    const raw = bloodCall("tweed_catalog", 4096);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  })();
+  if (blood) document.documentElement.dataset.tweedBlood = bloodCatalog ? "catalog" : "raw";
+
   const send = (message) =>
     new Promise((resolve) => {
       try {
@@ -50,12 +94,18 @@
 
   const isHome = () => /^\/(home|explore)(\/|$)/.test(location.pathname);
 
-  const timeAgo = (ts) => {
-    const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  const timeAgoFallback = (ts, now = Date.now()) => {
+    const seconds = Math.max(0, Math.round((now - ts) / 1000));
     if (seconds < 60) return `${seconds}s`;
     if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
     if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
     return `${Math.round(seconds / 86400)}d`;
+  };
+
+  const timeAgo = (ts, now = Date.now()) => {
+    const tsSec = Math.floor(ts / 1000) >>> 0;
+    const nowSec = Math.floor(now / 1000) >>> 0;
+    return bloodCall("tweed_time_ago", 64, tsSec, nowSec) ?? timeAgoFallback(ts, now);
   };
 
   const compact = (n) => {
@@ -335,12 +385,30 @@
 
   const stringHash = (text) => {
     let value = 0;
-    for (const char of text) value = (value * 31 + char.charCodeAt(0)) | 0;
-    return Math.abs(value);
+    for (const char of text) value = (value * 131 + char.charCodeAt(0)) % 1000003;
+    return value;
   };
 
-  const avatarEmoji = (item) =>
+  const avatarEmojiFallback = (item) =>
     AVATAR_EMOJI[stringHash(item.sessionKey) % AVATAR_EMOJI.length];
+
+  const avatarEmoji = (item) => {
+    if (blood) {
+      const key = new TextEncoder().encode(item.sessionKey);
+      const size = Math.max(1, key.length);
+      const keyPtr = blood.blood_alloc(size, 16) >>> 0;
+      if (keyPtr) {
+        new Uint8Array(blood.memory.buffer, keyPtr, key.length).set(key);
+        try {
+          const out = bloodCall("tweed_avatar", 64, keyPtr, key.length);
+          if (out) return out;
+        } finally {
+          blood.blood_free(keyPtr, size);
+        }
+      }
+    }
+    return avatarEmojiFallback(item);
+  };
 
   const RELATION_LABEL = {
     delegated_to: "delegated to",
@@ -431,7 +499,7 @@
     document.addEventListener("keydown", onKey);
   };
 
-  const ACTION_TITLES = {
+  const ACTION_TITLES = bloodCatalog?.titles ?? {
     prompt: "Reply",
     continue: "Continue",
     approve: "Approve",
@@ -441,7 +509,7 @@
     open: "Open session",
   };
 
-  const ACTION_HINTS = {
+  const ACTION_HINTS = bloodCatalog?.hints ?? {
     prompt: "Send a prompt to the session",
     continue: "Keep the session going",
     approve: "Accept and proceed",
@@ -534,7 +602,7 @@
 
   const renderActions = (card, item) => {
     const row = el("div", "tweed-actions");
-    for (const action of item.actions) {
+    for (const action of bloodCatalog?.actions ?? item.actions) {
       const button = el("button", "tweed-action");
       button.type = "button";
       button.dataset.act = action;
@@ -673,7 +741,7 @@
     }
 
     const actions = el("div", "tweed-sheet-actions");
-    for (const action of item.actions.filter(
+    for (const action of (bloodCatalog?.actions ?? item.actions).filter(
       (name) => name !== "inspect" && name !== "hold" && name !== "open",
     )) {
       const button = el("button", "tweed-sheet-action");
@@ -761,6 +829,58 @@
 
   const captureTemplate = () => {
     const root = document.querySelector("main") ?? document;
+    const legacyArticles = [
+      ...root.querySelectorAll('article[data-testid="tweet"]'),
+    ].filter(
+      (article) =>
+        article.querySelector('[data-testid="User-Name"]') !== null &&
+        article.querySelector('[data-testid="tweetText"]') !== null &&
+        article.querySelector('[role="group"]') !== null,
+    );
+    if (legacyArticles.length > 0) {
+      const plain = legacyArticles.filter(
+        (article) =>
+          article.querySelector("video") === null &&
+          article.querySelector('[data-testid="card.wrapper"]') === null &&
+          article.querySelectorAll('[data-testid="tweetText"]').length <= 1,
+      );
+      const article = (plain.length > 0 ? plain : legacyArticles)[0];
+      const wrapper =
+        article.closest('[data-testid="cellInnerDiv"]') ?? article.parentElement;
+      const group = article.querySelector('[role="group"]');
+      const reply = group.querySelector('[data-testid="reply"]');
+      const retweet = group.querySelector('[data-testid="retweet"]');
+      const like = group.querySelector('[data-testid="like"]');
+      const bookmark =
+        group.querySelector('[data-testid="bookmark"]') ??
+        group.querySelector('button[aria-label="Bookmark"]');
+      const share =
+        group.querySelector('button[aria-label*="Share" i]') ??
+        group.querySelector('[data-testid="share"]');
+      if (!reply || !retweet || !like || !bookmark) return null;
+      const cloneButton = (node) => node?.cloneNode(true) ?? null;
+      return {
+        flavor: "legacy",
+        row: article.cloneNode(true),
+        buttons: {
+          prompt: cloneButton(reply),
+          continue: cloneButton(retweet),
+          approve: cloneButton(like),
+          inspect: cloneButton(bookmark),
+          hold: cloneButton(bookmark),
+          fork: cloneButton(share ?? bookmark),
+          open: cloneButton(bookmark),
+        },
+        verified:
+          document
+            .querySelector(
+              'button[aria-label="Verified account"] svg, svg[aria-label="Verified account"], svg[data-testid="icon-verified"]',
+            )
+            ?.cloneNode(true) ?? null,
+        separator: undefined,
+      };
+    }
+
     const candidates = [];
     for (const article of root.querySelectorAll("article")) {
       const wrapper = article.closest('div[role="article"]');
@@ -800,6 +920,7 @@
         : undefined;
     const cloneButton = (node) => node?.cloneNode(true) ?? null;
     return {
+      flavor: "next",
       row: chosen.wrapper.cloneNode(true),
       buttons: {
         prompt: cloneButton(chosen.reply),
@@ -922,11 +1043,7 @@
       });
       menu.appendChild(entry);
     };
-    const row = new Set(item.actions);
-    for (const action of ["inspect", "continue", "fork"]) {
-      if (!row.has(action)) addItem(action);
-    }
-    addItem("dismiss");
+    for (const action of bloodCatalog?.menu ?? ["inspect", "dismiss"]) addItem(action);
     cell.appendChild(menu);
     setTimeout(() => {
       document.addEventListener("click", onDocClick, true);
@@ -992,7 +1109,24 @@
       }
     });
 
-    const avatarBox = article.querySelector('[data-post-avatar="true"]');
+    const legacy = template.flavor === "legacy";
+    if (legacy) {
+      const texts = [...article.querySelectorAll('[data-testid="tweetText"]')];
+      for (const extra of texts.slice(1)) {
+        const holder = extra.closest('[role="link"]') ?? extra.parentElement;
+        (holder ?? extra).remove();
+      }
+      for (const anchor of [...article.querySelectorAll("a")]) {
+        if (/^From \S+$/.test((anchor.textContent || "").trim())) {
+          (anchor.parentElement?.parentElement?.parentElement ?? anchor).remove();
+        }
+      }
+    }
+    const avatarBox = legacy
+      ? article.querySelector(
+          '[data-testid="Tweet-User-Avatar"], [data-testid^="UserAvatar-Container"]',
+        )
+      : article.querySelector('[data-post-avatar="true"]');
     if (avatarBox) {
       avatarBox.replaceChildren();
       const avatar = el("div", "tweed-template-avatar");
@@ -1002,36 +1136,59 @@
     }
     article.querySelectorAll("img").forEach((img) => img.remove());
 
-    const author = article.querySelector('[id$="-author"]');
+    const author = legacy
+      ? article.querySelector('[data-testid="User-Name"]')
+      : article.querySelector('[id$="-author"]');
     if (author) {
-      author.querySelectorAll('[aria-label="Verified account"]').forEach((node) => node.remove());
-      const nameEl = [...author.querySelectorAll("div")].find(
-        (node) =>
-          node.children.length === 0 &&
-          node.textContent.trim().length > 0 &&
-          !node.textContent.trim().startsWith("@"),
+      author
+        .querySelectorAll('[aria-label="Verified account"], svg[data-testid="icon-verified"]')
+        .forEach((node) => node.remove());
+      const leaves = [...author.querySelectorAll("span, div")].filter(
+        (node) => node.children.length === 0 && node.textContent.trim().length > 0,
       );
+      const handleEl = leaves.filter((node) => node.textContent.trim().startsWith("@")).pop();
+      const nameEl =
+        leaves.find((node) => {
+          const text = node.textContent.trim();
+          return (
+            !text.startsWith("@") &&
+            text !== "·" &&
+            !/^\d+[smhd]$/.test(text) &&
+            !node.closest("time")
+          );
+        }) ?? null;
       if (nameEl) nameEl.textContent = item.author.name;
-      const handleEl = [...author.querySelectorAll("span, div")]
-        .filter(
-          (node) => node.children.length === 0 && (node.textContent || "").trim().startsWith("@"),
-        )
-        .pop();
       if (handleEl) handleEl.textContent = item.author.handle;
       const badge = makeVerified(item, template);
-      const nameSpan = nameEl?.closest("a")?.parentElement ?? nameEl;
-      if (nameSpan?.parentElement) nameSpan.insertAdjacentElement("afterend", badge);
-      else author.prepend(badge);
+      if (legacy) {
+        const nameAnchor = nameEl?.closest("a");
+        const nameInner = nameAnchor?.querySelector('div[dir="ltr"]');
+        if (nameInner?.parentElement) {
+          nameInner.insertAdjacentElement("afterend", badge);
+        } else if (nameAnchor?.parentElement) {
+          nameAnchor.insertAdjacentElement("afterend", badge);
+        } else {
+          author.prepend(badge);
+        }
+      } else {
+        const nameSpan = nameEl?.closest("a")?.parentElement ?? nameEl;
+        if (nameSpan?.parentElement) nameSpan.insertAdjacentElement("afterend", badge);
+        else author.prepend(badge);
+      }
     }
 
-    const timeEl = article.querySelector('[id$="-time"]');
+    const timeEl = legacy
+      ? article.querySelector("time")
+      : article.querySelector('[id$="-time"]');
     if (timeEl) {
       timeEl.textContent = timeAgo(item.timestamp);
       timeEl.setAttribute("datetime", new Date(item.timestamp).toISOString());
       timeEl.removeAttribute("href");
     }
 
-    const textSpan = article.querySelector('[id$="-text"]');
+    const textSpan = legacy
+      ? article.querySelector('[data-testid="tweetText"]')
+      : article.querySelector('[id$="-text"]');
     const textBlock = textSpan?.parentElement ?? textSpan;
     if (textSpan) {
       textSpan.dataset.tweedText = "1";
@@ -1047,12 +1204,31 @@
       if (item.quoted) textBlock.insertAdjacentElement("afterend", renderQuoted(item.quoted));
     }
 
+    if (legacy) {
+      // Legacy X keeps media/card shells as empty aspect-ratio boxes after the
+      // image nodes are removed. Drop the topmost empty shell of each.
+      const shells = [...article.querySelectorAll("div")].filter(
+        (node) =>
+          !node.closest('[role="group"]') &&
+          !node.closest(".tweed-template-avatar") &&
+          (node.textContent || "").trim() === "" &&
+          (node.querySelector('[style*="aspect-ratio"], [style*="padding-bottom"]') !==
+            null ||
+            /aspect-ratio|padding-bottom/.test(node.getAttribute("style") || "")),
+      );
+      const topShells = shells.filter(
+        (node) => !shells.some((other) => other !== node && other.contains(node)),
+      );
+      topShells.forEach((node) => node.remove());
+    }
+
     const group = article.querySelector('[role="group"]');
     if (group) {
       group.replaceChildren();
       group.removeAttribute("aria-label");
       group.style.gap = "4px";
-      for (const [index, action] of item.actions.entries()) {
+      const rowActions = bloodCatalog?.actions ?? item.actions;
+      for (const [index, action] of rowActions.entries()) {
         const proto = template.buttons[action] ?? template.buttons.fork ?? template.buttons.hold;
         if (!proto) continue;
         const button = proto.cloneNode(true);
@@ -1100,6 +1276,26 @@
         }
         const hoverColor = ACTION_COLORS[action] ?? "rgb(40, 155, 233)";
         const svg = button.querySelector("svg");
+        if (svg) {
+          // Drop native counts/labels inside cloned buttons; keep only the
+          // ancestor chain down to our icon so no fake engagement numbers leak.
+          const keep = new Set();
+          for (let node = svg; node && node !== button; node = node.parentElement) {
+            keep.add(node);
+          }
+          const prune = (el) => {
+            if (el === svg) return;
+            for (const child of [...el.childNodes]) {
+              if (child.nodeType === 3) {
+                if (child.textContent.trim()) child.remove();
+              } else if (child.nodeType === 1) {
+                if (!keep.has(child)) child.remove();
+                else prune(child);
+              }
+            }
+          };
+          prune(button);
+        }
         if (svg) {
           button.addEventListener("mouseenter", () => {
             svg.style.color = hoverColor;
@@ -1296,23 +1492,48 @@
         if (state.firstScanAt === undefined) state.firstScanAt = Date.now();
         if (Date.now() - state.firstScanAt < 7000) return;
       }
-      const wrappers = [...root.querySelectorAll('div[role="article"]')].filter((wrapper) => {
-        const article = wrapper.querySelector(":scope > article");
-        if (!article) return false;
-        return (
-          article.querySelector('[id$="-author"]') !== null &&
-          article.querySelector('[id$="-text"]') !== null &&
-          article.querySelector('[role="group"]') !== null
-        );
-      });
+      const legacyMode = state.template?.flavor === "legacy";
+      const wrappers = legacyMode
+        ? [
+            ...root.querySelectorAll('article[data-testid="tweet"]'),
+          ]
+            .filter(
+              (article) =>
+                article.querySelector('[data-testid="User-Name"]') !== null &&
+                article.querySelector('[data-testid="tweetText"]') !== null &&
+                article.querySelector('[role="group"]') !== null,
+            )
+            .map(
+              (article) =>
+                article.closest('[data-testid="cellInnerDiv"]') ?? article.parentElement,
+            )
+            .filter(Boolean)
+        : [...root.querySelectorAll('div[role="article"]')].filter((wrapper) => {
+            const article = wrapper.querySelector(":scope > article");
+            if (!article) return false;
+            return (
+              article.querySelector('[id$="-author"]') !== null &&
+              article.querySelector('[id$="-text"]') !== null &&
+              article.querySelector('[role="group"]') !== null
+            );
+          });
       const hostHandleFor = (wrapper) => {
-        const author = wrapper.querySelector(':scope > article [id$="-author"]');
+        const article = legacyMode
+          ? wrapper.querySelector('article[data-testid="tweet"]')
+          : wrapper.querySelector(":scope > article");
+        const author = legacyMode
+          ? article?.querySelector('[data-testid="User-Name"]')
+          : article?.querySelector('[id$="-author"]');
         const text = author?.textContent || "";
         const match = text.match(/@[A-Za-z0-9_]+/);
         return match ? match[0] : null;
       };
       for (const wrapper of wrappers) {
-        const parent = wrapper.parentElement;
+        // Legacy X virtualizes timeline cells: each cellInnerDiv is absolutely
+        // positioned and sized to its article. The card must live inside that
+        // cell so it flows under the tweet and expands the cell height. The
+        // new DOM uses ordinary flex children, so the card is a sibling there.
+        const parent = legacyMode ? wrapper : wrapper.parentElement;
         if (!parent) continue;
         if (wrapper.dataset.tweedHost === "1") {
           if (wrapper.dataset.tweedItem) {

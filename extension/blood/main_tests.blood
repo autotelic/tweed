@@ -1,0 +1,22 @@
+namespace tweed_blood
+
+test "catalog has the six row slots and two menu actions" {
+    let c: str = catalog_json()
+    assert c.contains("\"actions\":[\"prompt\",\"continue\",\"approve\",\"open\",\"hold\",\"fork\"]")
+    assert c.contains("\"menu\":[\"inspect\",\"dismiss\"]")
+    assert c.contains("\"open\":\"Open session\"")
+}
+
+test "relative time matches the feed labels" {
+    assert time_text(0, 30) == "30s"
+    assert time_text(0, 120) == "2m"
+    assert time_text(0, 7200) == "2h"
+    assert time_text(0, 345600) == "4d"
+    assert time_text(100, 50) == "0s"
+}
+
+test "avatar emoji is deterministic" {
+    assert emoji_for(0) == "🦀"
+    assert emoji_for(21) == "🦔"
+    assert emoji_for(22) == "🦔"
+}

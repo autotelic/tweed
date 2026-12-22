@@ -5,7 +5,7 @@
   "description": "Your local pi and opencode sessions, rewritten as tweets and injected into x.com.",
   "permissions": ["storage", "offscreen"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; frame-src http://127.0.0.1:4747;"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; frame-src http://127.0.0.1:4747;"
   },
   "host_permissions": [
     "http://127.0.0.1:4747/*",
@@ -19,7 +19,7 @@
   "content_scripts": [
     {
       "matches": ["https://x.com/*", "https://twitter.com/*"],
-      "js": ["content.js"],
+      "js": ["tweed-wasm.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }
