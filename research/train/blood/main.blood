@@ -300,16 +300,49 @@ pub fn train_steps(
     last_loss
 }
 
+/// Sample a token from logits. Token 0 is always masked (NUL/UNK), and
+/// top_k > 0 keeps only the k highest logits (nucleus-free top-k sampling).
 pub fn sample_token(
-    cfg: Config,
+    vocab: u64,
     logits: [f32],
     temp: f32,
+    top_k: u64,
     mut probs: [f32],
     mut rng: std.rand.Rng,
 ) -> u64 {
+    let neg_inf: f32 = -1000000000.0f32
+    let threshold: f32 = if top_k > 0u64 && top_k < vocab {
+        let top: Vec<f32> = Vec.with_capacity(top_k)
+        for i in 0..vocab {
+            let x: f32 = if i == 0u64 { neg_inf } else { logits[i] }
+            let n: u64 = top.len()
+            if n < top_k {
+                top.push(x)
+                let j: u64 = n
+                while j > 0u64 && top[j - 1u64] < top[j] {
+                    let tmp: f32 = top[j - 1u64]
+                    top[j - 1u64] = top[j]
+                    top[j] = tmp
+                    j -= 1u64
+                }
+            } else if x > top[top_k - 1u64] {
+                top[top_k - 1u64] = x
+                let j: u64 = top_k - 1u64
+                while j > 0u64 && top[j - 1u64] < top[j] {
+                    let tmp: f32 = top[j - 1u64]
+                    top[j - 1u64] = top[j]
+                    top[j] = tmp
+                    j -= 1u64
+                }
+            }
+        }
+        top[top_k - 1u64]
+    } else {
+        neg_inf
+    }
     if temp <= 0.0f32 {
-        let best: u64 = 0u64
-        for i in 1..cfg.vocab {
+        let best: u64 = 1u64
+        for i in 2..vocab {
             if logits[i] > logits[best] {
                 best = i
             }
@@ -317,27 +350,31 @@ pub fn sample_token(
         return best
     }
     let inv: f32 = 1.0f32 / temp
-    let m: f32 = logits[0]
-    for i in 1..cfg.vocab {
+    let m: f32 = logits[1]
+    for i in 1..vocab {
         if logits[i] > m {
             m = logits[i]
         }
     }
     let sum: f32 = 0.0f32
-    for i in 0..cfg.vocab {
-        let p: f32 = std.f32.exp((logits[i] - m) * inv)
+    for i in 0..vocab {
+        let p: f32 = if i == 0u64 || logits[i] < threshold {
+            0.0f32
+        } else {
+            std.f32.exp((logits[i] - m) * inv)
+        }
         probs[i] = p
         sum += p
     }
     let r: f32 = (rng.unit() * sum.to_f64()).to_f32()
     let acc: f32 = 0.0f32
-    for i in 0..cfg.vocab {
+    for i in 0..vocab {
         acc += probs[i]
         if r <= acc {
             return i
         }
     }
-    cfg.vocab - 1u64
+    vocab - 1u64
 }
 
 pub fn generate(
@@ -362,7 +399,7 @@ pub fn generate(
     let out: Vec<u8> = Vec.with_capacity(max_new)
     for _ in 0..max_new {
         forward(cfg, params, context, mut hidden, mut logits)
-        let next: u64 = sample_token(cfg, logits, temp, mut probs, mut rng)
+        let next: u64 = sample_token(cfg.vocab, logits, temp, 0u64, mut probs, mut rng)
         let byte: u8 = next.to_u8()
         if byte == 10u8 && out.len() > 0u64 {
             break
@@ -485,7 +522,49 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
 }
 
-fn run() -> () needs { std.sys.Host } fails { std.sys.IoError } {
+fn no_space_before(tok: str) -> bool {
+    if tok.len() == 0u64 {
+        return true
+    }
+    let b: u8 = tok.byte(0u64)
+    if b == 46u8 || b == 44u8 || b == 33u8 || b == 63u8 || b == 59u8 || b == 58u8 {
+        return true
+    }
+    if b == 41u8 || b == 93u8 || b == 125u8 || b == 37u8 || b == 39u8 {
+        return true
+    }
+    tok == "’" || tok == "”"
+}
+
+fn no_space_after(tok: str) -> bool {
+    if tok.len() == 0u64 {
+        return false
+    }
+    let b: u8 = tok.byte(0u64)
+    b == 40u8 || b == 91u8 || b == 123u8 || tok == "“"
+}
+
+fn decode_tokens(ids: [u16], vocab: [str]) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(ids.len() * 8u64 + 1u64)
+    let have: bool = false
+    let prev_id: u64 = 0u64
+    for i in 0..ids.len() {
+        let id: u64 = ids[i].to_u64()
+        if id == 0u64 || id >= vocab.len() {
+            continue
+        }
+        let tok: str = vocab[id]
+        if have && !no_space_before(tok) && !no_space_after(vocab[prev_id]) {
+            out.push_byte(32u8)
+        }
+        out.push_str(tok)
+        prev_id = id
+        have = true
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let args: Vec<str> = std.os.args()
     if args.len() < 1u64 {
         print_line("usage: tweed_train train <data> <out> [steps] [batch] [window] [emb] [hidden] [lr] [seed]")?
@@ -493,7 +572,13 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError } {
         return ()
     }
     let cmd: str = args[0]
-    if cmd == "train" {
+    if cmd == "prep" {
+        if args.len() < 4u64 {
+            print_line("prep needs <tweets.jsonl> <fun-posts.txt> <out-dir>")?
+            return ()
+        }
+        run_prep(args[1], args[2], args[3])?
+    } else if cmd == "train" {
         if args.len() < 3u64 {
             print_line("train needs <data> <out>")?
             return ()
@@ -558,6 +643,162 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError } {
             out.push_byte(10u8)
             std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
         }
+    } else if cmd == "train-gru" {
+        if args.len() < 3u64 {
+            print_line("train-gru needs <data> <out>")?
+            return ()
+        }
+        let raw_data: Vec<u8> = std.sys.Fs.read(args[1])?
+        if raw_data.len() < 16u64 {
+            print_line("corpus too short")?
+            return ()
+        }
+        let data: Vec<u16> = Vec.with_capacity(raw_data.len())
+        for i in 0..raw_data.len() {
+            data.push(raw_data[i].to_u16())
+        }
+        let steps: u64 = if args.len() > 3u64 { parse_u64(args[3], 2000u64) } else { 2000u64 }
+        let batch: u64 = if args.len() > 4u64 { parse_u64(args[4], 4u64) } else { 4u64 }
+        let seq: u64 = if args.len() > 5u64 { parse_u64(args[5], 32u64) } else { 32u64 }
+        let emb: u64 = if args.len() > 6u64 { parse_u64(args[6], 24u64) } else { 24u64 }
+        let hidden: u64 = if args.len() > 7u64 { parse_u64(args[7], 96u64) } else { 96u64 }
+        let lr: f32 = if args.len() > 8u64 { parse_f32(args[8], 0.003f32) } else { 0.003f32 }
+        let seed: u64 = if args.len() > 9u64 { parse_u64(args[9], 1u64) } else { 1u64 }
+        let cfg: GruConfig = GruConfig {
+            emb,
+            hidden,
+            vocab: 256u64,
+            lr,
+            weight_decay: 0.00001f32,
+        }
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        let params: Vec<f32> = gru_init(cfg, mut rng)
+        let ws: GruWorkspace = gru_workspace(cfg, seq)
+        let span: u64 = data.len() - seq - 1u64
+        let before: f32 = 0.0f32
+        for i in 0..8u64 {
+            let pos: u64 = (span * i) / 8u64
+            before += gru_seq_loss(cfg, params, data, pos, seq, mut ws)
+        }
+        before = before / 8.0f32
+        let loss: f32 = gru_train(cfg, mut params, data, steps, batch, seq, mut rng)
+        let after: f32 = 0.0f32
+        for i in 0..8u64 {
+            let pos: u64 = (span * i) / 8u64
+            after += gru_seq_loss(cfg, params, data, pos, seq, mut ws)
+        }
+        after = after / 8.0f32
+        save_gru(args[2], cfg, params)?
+        print_line("trained GRU ${gru_param_count(cfg)} params for ${steps} steps; eval loss ${before} -> ${after} (last batch ${loss})")?
+    } else if cmd == "sample-gru" {
+        if args.len() < 2u64 {
+            print_line("sample-gru needs <model>")?
+            return ()
+        }
+        let cfg: GruConfig = gru_config_from_model(args[1])?
+        let params: Vec<f32> = load_gru(args[1])?
+        let prompt: str = if args.len() > 2u64 { args[2] } else { "" }
+        let n: u64 = if args.len() > 3u64 { parse_u64(args[3], 5u64) } else { 5u64 }
+        let max_new: u64 = if args.len() > 4u64 { parse_u64(args[4], 160u64) } else { 160u64 }
+        let temp: f32 = if args.len() > 5u64 { parse_f32(args[5], 0.8f32) } else { 0.8f32 }
+        let seed: u64 = if args.len() > 6u64 { parse_u64(args[6], 2u64) } else { 2u64 }
+        let top_k: u64 = if args.len() > 7u64 { parse_u64(args[7], 0u64) } else { 0u64 }
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        for _ in 0..n {
+            let bytes: Vec<u8> = if top_k == 0u64 {
+                gru_generate(cfg, params, prompt, max_new, temp, mut rng)
+            } else {
+                let pb: [u8] = prompt
+                let ptoks: Vec<u16> = Vec.with_capacity(pb.len())
+                for i in 0..pb.len() {
+                    ptoks.push(pb[i].to_u16())
+                }
+                let tids: Vec<u16> = gru_generate_tokens(cfg, params, ptoks, max_new, temp, top_k, mut rng)
+                let out_bytes: Vec<u8> = Vec.with_capacity(tids.len())
+                for i in 0..tids.len() {
+                    out_bytes.push(tids[i].to_u8())
+                }
+                out_bytes
+            }
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() + 1u64)
+            out.push_bytes(bytes)
+            out.push_byte(10u8)
+            std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
+        }
+    } else if cmd == "train-wgru" {
+        if args.len() < 3u64 {
+            print_line("train-wgru needs <words.u16> <out>")?
+            return ()
+        }
+        let raw: Vec<u8> = std.sys.Fs.read(args[1])?
+        if raw.len() < 32u64 {
+            print_line("corpus too short")?
+            return ()
+        }
+        let count: u64 = raw.len() / 2u64
+        let data: Vec<u16> = Vec.with_capacity(count)
+        for i in 0..count {
+            let lo: u16 = raw[i * 2u64].to_u16()
+            let hi: u16 = raw[i * 2u64 + 1u64].to_u16()
+            data.push(lo | (hi << 8u16))
+        }
+        let steps: u64 = if args.len() > 3u64 { parse_u64(args[3], 4000u64) } else { 4000u64 }
+        let batch: u64 = if args.len() > 4u64 { parse_u64(args[4], 2u64) } else { 2u64 }
+        let seq: u64 = if args.len() > 5u64 { parse_u64(args[5], 32u64) } else { 32u64 }
+        let emb: u64 = if args.len() > 6u64 { parse_u64(args[6], 16u64) } else { 16u64 }
+        let hidden: u64 = if args.len() > 7u64 { parse_u64(args[7], 64u64) } else { 64u64 }
+        let lr: f32 = if args.len() > 8u64 { parse_f32(args[8], 0.003f32) } else { 0.003f32 }
+        let seed: u64 = if args.len() > 9u64 { parse_u64(args[9], 1u64) } else { 1u64 }
+        let cfg: GruConfig = GruConfig {
+            emb,
+            hidden,
+            vocab: 2048u64,
+            lr,
+            weight_decay: 0.00001f32,
+        }
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        let params: Vec<f32> = gru_init(cfg, mut rng)
+        let ws: GruWorkspace = gru_workspace(cfg, seq)
+        let span: u64 = data.len() - seq - 1u64
+        let before: f32 = 0.0f32
+        for i in 0..8u64 {
+            let pos: u64 = (span * i) / 8u64
+            before += gru_seq_loss(cfg, params, data, pos, seq, mut ws)
+        }
+        before = before / 8.0f32
+        let loss: f32 = gru_train(cfg, mut params, data, steps, batch, seq, mut rng)
+        let after: f32 = 0.0f32
+        for i in 0..8u64 {
+            let pos: u64 = (span * i) / 8u64
+            after += gru_seq_loss(cfg, params, data, pos, seq, mut ws)
+        }
+        after = after / 8.0f32
+        save_gru(args[2], cfg, params)?
+        print_line("trained word GRU ${gru_param_count(cfg)} params for ${steps} steps; eval loss ${before} -> ${after} (last batch ${loss})")?
+    } else if cmd == "sample-wgru" {
+        if args.len() < 3u64 {
+            print_line("sample-wgru needs <model> <vocab>")?
+            return ()
+        }
+        let cfg: GruConfig = gru_config_from_model(args[1])?
+        let params: Vec<f32> = load_gru(args[1])?
+        let vtext: str = std.sys.Fs.read_text(args[2])?
+        let vocab: Vec<str> = vtext.lines()
+        let n: u64 = if args.len() > 3u64 { parse_u64(args[3], 5u64) } else { 5u64 }
+        let max_new: u64 = if args.len() > 4u64 { parse_u64(args[4], 64u64) } else { 64u64 }
+        let temp: f32 = if args.len() > 5u64 { parse_f32(args[5], 0.8f32) } else { 0.8f32 }
+        let seed: u64 = if args.len() > 6u64 { parse_u64(args[6], 2u64) } else { 2u64 }
+        let top_k: u64 = if args.len() > 7u64 { parse_u64(args[7], 40u64) } else { 40u64 }
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        let empty: Vec<u16> = Vec.with_capacity(0u64)
+        for _ in 0..n {
+            let ids: Vec<u16> = gru_generate_tokens(cfg, params, empty, max_new, temp, top_k, mut rng)
+            let text: Vec<u8> = decode_tokens(ids, vocab)
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len() + 1u64)
+            out.push_bytes(text)
+            out.push_byte(10u8)
+            std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
+        }
     } else {
         print_line("unknown command: ${cmd}")?
     }
@@ -569,5 +810,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
         0u8
     } catch {
         std.sys.IoError { kind: _, path: _ } => 1u8,
+        std.Malformed { at: _ } => 1u8,
     }
 }

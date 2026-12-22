@@ -1,0 +1,655 @@
+namespace tweed_train
+
+/// A tiny single-layer GRU byte language model, trained with truncated BPTT in
+/// Blood. Unlike the fixed-window MLP in `main.blood`, hidden state carries
+/// context across a whole tweet, so the model learns words and line structure.
+@derive(Copy)
+pub struct GruConfig {
+    emb: u64
+    hidden: u64
+    vocab: u64
+    lr: f32
+    weight_decay: f32
+}
+
+pub fn gru_default() -> GruConfig {
+    GruConfig {
+        emb: 24u64,
+        hidden: 96u64,
+        vocab: 256u64,
+        lr: 0.003f32,
+        weight_decay: 0.00001f32,
+    }
+}
+
+pub fn gru_e_off() -> u64 { 0u64 }
+
+pub fn gru_wz_off(cfg: GruConfig) -> u64 { cfg.vocab * cfg.emb }
+pub fn gru_wr_off(cfg: GruConfig) -> u64 { gru_wz_off(cfg) + cfg.hidden * cfg.emb }
+pub fn gru_wn_off(cfg: GruConfig) -> u64 { gru_wr_off(cfg) + cfg.hidden * cfg.emb }
+pub fn gru_uz_off(cfg: GruConfig) -> u64 { gru_wn_off(cfg) + cfg.hidden * cfg.emb }
+pub fn gru_ur_off(cfg: GruConfig) -> u64 { gru_uz_off(cfg) + cfg.hidden * cfg.hidden }
+pub fn gru_un_off(cfg: GruConfig) -> u64 { gru_ur_off(cfg) + cfg.hidden * cfg.hidden }
+pub fn gru_bz_off(cfg: GruConfig) -> u64 { gru_un_off(cfg) + cfg.hidden * cfg.hidden }
+pub fn gru_br_off(cfg: GruConfig) -> u64 { gru_bz_off(cfg) + cfg.hidden }
+pub fn gru_bn_off(cfg: GruConfig) -> u64 { gru_br_off(cfg) + cfg.hidden }
+pub fn gru_wo_off(cfg: GruConfig) -> u64 { gru_bn_off(cfg) + cfg.hidden }
+pub fn gru_bo_off(cfg: GruConfig) -> u64 { gru_wo_off(cfg) + cfg.vocab * cfg.hidden }
+pub fn gru_param_count(cfg: GruConfig) -> u64 { gru_bo_off(cfg) + cfg.vocab }
+
+fn gru_zeros(n: u64) -> Vec<f32> {
+    let v: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n {
+        v.push(0.0f32)
+    }
+    v
+}
+
+fn gru_zeros_u16(n: u64) -> Vec<u16> {
+    let v: Vec<u16> = Vec.with_capacity(n)
+    for _ in 0..n {
+        v.push(0u16)
+    }
+    v
+}
+
+pub fn gru_init(cfg: GruConfig, mut rng: std.rand.Rng) -> Vec<f32> {
+    let n: u64 = gru_param_count(cfg)
+    let v: Vec<f32> = Vec.with_capacity(n)
+    let scale: f32 = 0.08f32
+    for _ in 0..n {
+        v.push(rng.normal_f32() * scale)
+    }
+    let bz: u64 = gru_bz_off(cfg)
+    let br: u64 = gru_br_off(cfg)
+    let bn: u64 = gru_bn_off(cfg)
+    let bo: u64 = gru_bo_off(cfg)
+    for i in 0..cfg.hidden {
+        v[bz + i] = 0.0f32
+        v[br + i] = 0.0f32
+        v[bn + i] = 0.0f32
+    }
+    for i in 0..cfg.vocab {
+        v[bo + i] = 0.0f32
+    }
+    v
+}
+
+/// Per-sequence activation/workspace storage, reused across training steps.
+pub struct GruWorkspace {
+    xs: Vec<u16>,
+    hs: Vec<f32>,
+    zs: Vec<f32>,
+    rs: Vec<f32>,
+    ns: Vec<f32>,
+    logits: Vec<f32>,
+    probs: Vec<f32>,
+    dlogits: Vec<f32>,
+    dh: Vec<f32>,
+    dh_prev: Vec<f32>,
+    de: Vec<f32>,
+    drh: Vec<f32>,
+    dz: Vec<f32>,
+    dr: Vec<f32>,
+    dn: Vec<f32>,
+    dan: Vec<f32>,
+    daz: Vec<f32>,
+    dar: Vec<f32>,
+    e: Vec<f32>,
+}
+
+pub fn gru_workspace(cfg: GruConfig, seq: u64) -> GruWorkspace {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let d: u64 = cfg.emb
+    GruWorkspace {
+        xs: gru_zeros_u16(seq),
+        hs: gru_zeros((seq + 1u64) * h),
+        zs: gru_zeros(seq * h),
+        rs: gru_zeros(seq * h),
+        ns: gru_zeros(seq * h),
+        logits: gru_zeros(v),
+        probs: gru_zeros(seq * v),
+        dlogits: gru_zeros(v),
+        dh: gru_zeros(h),
+        dh_prev: gru_zeros(h),
+        de: gru_zeros(d),
+        drh: gru_zeros(h),
+        dz: gru_zeros(h),
+        dr: gru_zeros(h),
+        dn: gru_zeros(h),
+        dan: gru_zeros(h),
+        daz: gru_zeros(h),
+        dar: gru_zeros(h),
+        e: gru_zeros(d),
+    }
+}
+
+pub fn gru_forward_seq(
+    cfg: GruConfig,
+    params: [f32],
+    data: [u16],
+    pos: u64,
+    seq: u64,
+    mut ws: GruWorkspace,
+) {
+    let zero_h: Vec<f32> = gru_zeros(cfg.hidden)
+    gru_forward_seq_from(cfg, params, data, pos, seq, zero_h, mut ws)
+}
+
+pub fn gru_forward_seq_from(
+    cfg: GruConfig,
+    params: [f32],
+    data: [u16],
+    pos: u64,
+    seq: u64,
+    init_h: [f32],
+    mut ws: GruWorkspace,
+) {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let d: u64 = cfg.emb
+    let eo: u64 = gru_e_off()
+    let wzo: u64 = gru_wz_off(cfg)
+    let wro: u64 = gru_wr_off(cfg)
+    let wno: u64 = gru_wn_off(cfg)
+    let uzo: u64 = gru_uz_off(cfg)
+    let uro: u64 = gru_ur_off(cfg)
+    let uno: u64 = gru_un_off(cfg)
+    let bzo: u64 = gru_bz_off(cfg)
+    let bro: u64 = gru_br_off(cfg)
+    let bno: u64 = gru_bn_off(cfg)
+    let woo: u64 = gru_wo_off(cfg)
+    let boo: u64 = gru_bo_off(cfg)
+    for i in 0..h {
+        ws.hs[i] = init_h[i]
+    }
+    for t in 0..seq {
+        let x: u16 = data[pos + t]
+        ws.xs[t] = x
+        let ebase: u64 = eo + x.to_u64() * d
+        let hp: u64 = t * h
+        let hc: u64 = (t + 1u64) * h
+        for i in 0..h {
+            let az: f32 = params[bzo + i]
+            let ar: f32 = params[bro + i]
+            let wz_row: u64 = wzo + i * d
+            let wr_row: u64 = wro + i * d
+            let uz_row: u64 = uzo + i * h
+            let ur_row: u64 = uro + i * h
+            for k in 0..d {
+                let ek: f32 = params[ebase + k]
+                az += params[wz_row + k] * ek
+                ar += params[wr_row + k] * ek
+            }
+            for j in 0..h {
+                let hj: f32 = ws.hs[hp + j]
+                az += params[uz_row + j] * hj
+                ar += params[ur_row + j] * hj
+            }
+            ws.zs[hp + i] = 1.0f32 / (1.0f32 + std.f32.exp(-az))
+            ws.rs[hp + i] = 1.0f32 / (1.0f32 + std.f32.exp(-ar))
+        }
+        for i in 0..h {
+            let an: f32 = params[bno + i]
+            let wn_row: u64 = wno + i * d
+            let un_row: u64 = uno + i * h
+            for k in 0..d {
+                an += params[wn_row + k] * params[ebase + k]
+            }
+            for j in 0..h {
+                an += params[un_row + j] * (ws.rs[hp + j] * ws.hs[hp + j])
+            }
+            let n: f32 = std.f32.tanh(an)
+            ws.ns[hp + i] = n
+            let z: f32 = ws.zs[hp + i]
+            ws.hs[hc + i] = (1.0f32 - z) * ws.hs[hp + i] + z * n
+        }
+        for o in 0..v {
+            let acc: f32 = params[boo + o]
+            let wo_row: u64 = woo + o * h
+            for i in 0..h {
+                acc += params[wo_row + i] * ws.hs[hc + i]
+            }
+            ws.logits[o] = acc
+        }
+        softmax(ws.logits, mut ws.probs[t * v..(t + 1u64) * v])
+    }
+}
+
+pub fn gru_seq_loss(
+    cfg: GruConfig,
+    params: [f32],
+    data: [u16],
+    pos: u64,
+    seq: u64,
+    mut ws: GruWorkspace,
+) -> f32 {
+    gru_forward_seq(cfg, params, data, pos, seq, mut ws)
+    let v: u64 = cfg.vocab
+    let loss: f32 = 0.0f32
+    for t in 0..seq {
+        let target: u64 = data[pos + t + 1u64].to_u64()
+        loss += -std.f32.ln(ws.probs[t * v + target])
+    }
+    loss / seq.to_f32()
+}
+
+pub fn gru_backward_seq(
+    cfg: GruConfig,
+    params: [f32],
+    data: [u16],
+    pos: u64,
+    seq: u64,
+    mut grads: [f32],
+    mut ws: GruWorkspace,
+    scale: f32,
+) {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let d: u64 = cfg.emb
+    let eo: u64 = gru_e_off()
+    let wzo: u64 = gru_wz_off(cfg)
+    let wro: u64 = gru_wr_off(cfg)
+    let wno: u64 = gru_wn_off(cfg)
+    let uzo: u64 = gru_uz_off(cfg)
+    let uro: u64 = gru_ur_off(cfg)
+    let uno: u64 = gru_un_off(cfg)
+    let bzo: u64 = gru_bz_off(cfg)
+    let bro: u64 = gru_br_off(cfg)
+    let bno: u64 = gru_bn_off(cfg)
+    let woo: u64 = gru_wo_off(cfg)
+    let boo: u64 = gru_bo_off(cfg)
+    for i in 0..h {
+        ws.dh[i] = 0.0f32
+    }
+    for step in 0..seq {
+        let t: u64 = seq - 1u64 - step
+        let hp: u64 = t * h
+        let hc: u64 = (t + 1u64) * h
+        let x: u64 = ws.xs[t].to_u64()
+        let target: u64 = data[pos + t + 1u64].to_u64()
+        let ebase: u64 = eo + x * d
+        // Output layer backward.
+        for o in 0..v {
+            let dl: f32 = ws.probs[t * v + o]
+            if o == target {
+                dl -= 1.0f32
+            }
+            dl = dl * scale
+            ws.dlogits[o] = dl
+            grads[boo + o] += dl
+            let wo_row: u64 = woo + o * h
+            for i in 0..h {
+                grads[wo_row + i] += dl * ws.hs[hc + i]
+            }
+        }
+        for i in 0..h {
+            let acc: f32 = ws.dh[i]
+            for o in 0..v {
+                acc += params[woo + o * h + i] * ws.dlogits[o]
+            }
+            ws.dh[i] = acc
+        }
+        // Gates: dan, then dr/dz.
+        for i in 0..h {
+            let n: f32 = ws.ns[hp + i]
+            let z: f32 = ws.zs[hp + i]
+            let dh: f32 = ws.dh[i]
+            ws.dn[i] = dh * z
+            ws.dz[i] = dh * (n - ws.hs[hp + i])
+            ws.dan[i] = dh * z * (1.0f32 - n * n)
+            ws.dh_prev[i] = dh * (1.0f32 - z)
+        }
+        for i in 0..h {
+            let dan: f32 = ws.dan[i]
+            grads[bno + i] += dan
+            let wn_row: u64 = wno + i * d
+            let un_row: u64 = uno + i * h
+            for k in 0..d {
+                grads[wn_row + k] += dan * params[ebase + k]
+            }
+            for j in 0..h {
+                grads[un_row + j] += dan * (ws.rs[hp + j] * ws.hs[hp + j])
+            }
+        }
+        for j in 0..h {
+            let acc: f32 = 0.0f32
+            for i in 0..h {
+                acc += params[uno + i * h + j] * ws.dan[i]
+            }
+            ws.drh[j] = acc
+            ws.dr[j] = acc * ws.hs[hp + j]
+            let r: f32 = ws.rs[hp + j]
+            ws.dar[j] = ws.dr[j] * r * (1.0f32 - r)
+            let z: f32 = ws.zs[hp + j]
+            ws.daz[j] = ws.dz[j] * z * (1.0f32 - z)
+        }
+        for i in 0..h {
+            let dar: f32 = ws.dar[i]
+            let daz: f32 = ws.daz[i]
+            grads[bro + i] += dar
+            grads[bzo + i] += daz
+            let wr_row: u64 = wro + i * d
+            let wz_row: u64 = wzo + i * d
+            for k in 0..d {
+                let ek: f32 = params[ebase + k]
+                grads[wr_row + k] += dar * ek
+                grads[wz_row + k] += daz * ek
+            }
+            let ur_row: u64 = uro + i * h
+            let uz_row: u64 = uzo + i * h
+            for j in 0..h {
+                let hj: f32 = ws.hs[hp + j]
+                grads[ur_row + j] += dar * hj
+                grads[uz_row + j] += daz * hj
+            }
+        }
+        for k in 0..d {
+            let de: f32 = 0.0f32
+            for i in 0..h {
+                de += params[wno + i * d + k] * ws.dan[i]
+                de += params[wro + i * d + k] * ws.dar[i]
+                de += params[wzo + i * d + k] * ws.daz[i]
+            }
+            grads[ebase + k] += de
+        }
+        for j in 0..h {
+            let acc: f32 = ws.drh[j] * ws.rs[hp + j]
+            for i in 0..h {
+                acc += params[uro + i * h + j] * ws.dar[i]
+                acc += params[uzo + i * h + j] * ws.daz[i]
+            }
+            ws.dh[j] = ws.dh_prev[j] + acc
+        }
+    }
+}
+
+pub fn gru_adam_step(
+    cfg: GruConfig,
+    mut params: [f32],
+    grads: [f32],
+    mut m: [f32],
+    mut v: [f32],
+    t: u64,
+) {
+    let beta1: f32 = 0.9f32
+    let beta2: f32 = 0.999f32
+    let eps: f32 = 0.00000001f32
+    let b1t: f32 = 1.0f32 - std.f32.pow(beta1, t.to_f32())
+    let b2t: f32 = 1.0f32 - std.f32.pow(beta2, t.to_f32())
+    let n: u64 = params.len()
+    let sumsq: f32 = 0.0f32
+    for i in 0..n {
+        sumsq += grads[i] * grads[i]
+    }
+    let clip: f32 = if sumsq > 1.0f32 { 1.0f32 / std.f32.sqrt(sumsq) } else { 1.0f32 }
+    for i in 0..n {
+        let g: f32 = grads[i] * clip + cfg.weight_decay * params[i]
+        let mi: f32 = beta1 * m[i] + (1.0f32 - beta1) * g
+        let vi: f32 = beta2 * v[i] + (1.0f32 - beta2) * g * g
+        m[i] = mi
+        v[i] = vi
+        let mhat: f32 = mi / b1t
+        let vhat: f32 = vi / b2t
+        params[i] -= cfg.lr * mhat / (std.f32.sqrt(vhat) + eps)
+    }
+}
+
+/// Split newline-separated training text into (start, length) line spans,
+/// excluding the newline byte. Tweets are trained as whole documents: hidden
+/// state starts at zero at the beginning of a line and carries across chunks.
+pub fn gru_lines(data: [u16]) -> (Vec<u64>, Vec<u64>) {
+    let starts: Vec<u64> = Vec.with_capacity(1024u64)
+    let lengths: Vec<u64> = Vec.with_capacity(1024u64)
+    let start: u64 = 0u64
+    for i in 0..data.len() {
+        if data[i] == 10u16 {
+            if i > start {
+                starts.push(start)
+                lengths.push(i - start)
+            }
+            start = i + 1u64
+        }
+    }
+    if data.len() > start {
+        starts.push(start)
+        lengths.push(data.len() - start)
+    }
+    (starts, lengths)
+}
+
+pub fn gru_train(
+    cfg: GruConfig,
+    mut params: Vec<f32>,
+    data: [u16],
+    steps: u64,
+    batch: u64,
+    seq: u64,
+    mut rng: std.rand.Rng,
+) -> f32 {
+    let n: u64 = gru_param_count(cfg)
+    let grads: Vec<f32> = gru_zeros(n)
+    let m: Vec<f32> = gru_zeros(n)
+    let v: Vec<f32> = gru_zeros(n)
+    let ws: GruWorkspace = gru_workspace(cfg, seq)
+    let h: u64 = cfg.hidden
+    let carry: Vec<f32> = gru_zeros(h)
+    let scale: f32 = 1.0f32 / (batch * seq).to_f32()
+    let lines: (Vec<u64>, Vec<u64>) = gru_lines(data)
+    let starts: Vec<u64> = lines.0
+    let lengths: Vec<u64> = lines.1
+    let nlines: u64 = starts.len()
+    let last_loss: f32 = 0.0f32
+    for step in 0..steps {
+        for i in 0..n {
+            grads[i] = 0.0f32
+        }
+        let loss: f32 = 0.0f32
+        let tokens: u64 = 0u64
+        for _ in 0..batch {
+            let li: u64 = rng.below(nlines)
+            let s: u64 = starts[li]
+            let len: u64 = lengths[li]
+            for i in 0..h {
+                carry[i] = 0.0f32
+            }
+            let off: u64 = 0u64
+            while off < len {
+                let remain: u64 = len - off
+                let chunk: u64 = if remain > seq { seq } else { remain }
+                let pos: u64 = s + off
+                gru_forward_seq_from(cfg, params, data, pos, chunk, carry, mut ws)
+                for t in 0..chunk {
+                    let target: u64 = data[pos + t + 1u64].to_u64()
+                    loss += -std.f32.ln(ws.probs[t * cfg.vocab + target])
+                }
+                gru_backward_seq(cfg, params, data, pos, chunk, mut grads, mut ws, scale)
+                for i in 0..h {
+                    carry[i] = ws.hs[chunk * h + i]
+                }
+                tokens += chunk
+                off += chunk
+            }
+        }
+        gru_adam_step(cfg, mut params, grads, mut m, mut v, step + 1u64)
+        last_loss = if tokens > 0u64 { loss / tokens.to_f32() } else { 0.0f32 }
+    }
+    last_loss
+}
+
+/// Advance one byte through the GRU in place and return next-byte probabilities.
+pub fn gru_step(
+    cfg: GruConfig,
+    params: [f32],
+    x: u16,
+    mut hstate: [f32],
+    mut z: [f32],
+    mut r: [f32],
+    mut n: [f32],
+    mut logits: [f32],
+    mut probs: [f32],
+) {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let d: u64 = cfg.emb
+    let eo: u64 = gru_e_off()
+    let wzo: u64 = gru_wz_off(cfg)
+    let wro: u64 = gru_wr_off(cfg)
+    let wno: u64 = gru_wn_off(cfg)
+    let uzo: u64 = gru_uz_off(cfg)
+    let uro: u64 = gru_ur_off(cfg)
+    let uno: u64 = gru_un_off(cfg)
+    let bzo: u64 = gru_bz_off(cfg)
+    let bro: u64 = gru_br_off(cfg)
+    let bno: u64 = gru_bn_off(cfg)
+    let woo: u64 = gru_wo_off(cfg)
+    let boo: u64 = gru_bo_off(cfg)
+    let ebase: u64 = eo + x.to_u64() * d
+    for i in 0..h {
+        let az: f32 = params[bzo + i]
+        let ar: f32 = params[bro + i]
+        let wz_row: u64 = wzo + i * d
+        let wr_row: u64 = wro + i * d
+        let uz_row: u64 = uzo + i * h
+        let ur_row: u64 = uro + i * h
+        for k in 0..d {
+            let ek: f32 = params[ebase + k]
+            az += params[wz_row + k] * ek
+            ar += params[wr_row + k] * ek
+        }
+        for j in 0..h {
+            let hj: f32 = hstate[j]
+            az += params[uz_row + j] * hj
+            ar += params[ur_row + j] * hj
+        }
+        z[i] = 1.0f32 / (1.0f32 + std.f32.exp(-az))
+        r[i] = 1.0f32 / (1.0f32 + std.f32.exp(-ar))
+    }
+    for i in 0..h {
+        let an: f32 = params[bno + i]
+        let wn_row: u64 = wno + i * d
+        let un_row: u64 = uno + i * h
+        for k in 0..d {
+            an += params[wn_row + k] * params[ebase + k]
+        }
+        for j in 0..h {
+            an += params[un_row + j] * (r[j] * hstate[j])
+        }
+        n[i] = std.f32.tanh(an)
+    }
+    for i in 0..h {
+        hstate[i] = (1.0f32 - z[i]) * hstate[i] + z[i] * n[i]
+    }
+    for o in 0..v {
+        let acc: f32 = params[boo + o]
+        let wo_row: u64 = woo + o * h
+        for i in 0..h {
+            acc += params[wo_row + i] * hstate[i]
+        }
+        logits[o] = acc
+    }
+    softmax(logits, mut probs)
+}
+
+pub fn gru_generate_tokens(
+    cfg: GruConfig,
+    params: [f32],
+    prompt_tokens: [u16],
+    max_new: u64,
+    temp: f32,
+    top_k: u64,
+    mut rng: std.rand.Rng,
+) -> Vec<u16> {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let hstate: Vec<f32> = gru_zeros(h)
+    let z: Vec<f32> = gru_zeros(h)
+    let r: Vec<f32> = gru_zeros(h)
+    let n: Vec<f32> = gru_zeros(h)
+    let logits: Vec<f32> = gru_zeros(v)
+    let probs: Vec<f32> = gru_zeros(v)
+    for i in 0..prompt_tokens.len() {
+        gru_step(cfg, params, prompt_tokens[i], mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    }
+    let out: Vec<u16> = Vec.with_capacity(max_new)
+    for _ in 0..max_new {
+        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, mut probs, mut rng)
+        let tok: u16 = next.to_u16()
+        if tok == 10u16 && out.len() > 0u64 {
+            break
+        }
+        out.push(tok)
+        gru_step(cfg, params, tok, mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    }
+    out
+}
+
+pub fn gru_generate(
+    cfg: GruConfig,
+    params: [f32],
+    prompt: str,
+    max_new: u64,
+    temp: f32,
+    mut rng: std.rand.Rng,
+) -> Vec<u8> {
+    let pb: [u8] = prompt
+    let prompt_tokens: Vec<u16> = Vec.with_capacity(pb.len())
+    for i in 0..pb.len() {
+        prompt_tokens.push(pb[i].to_u16())
+    }
+    let tokens: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, 0u64, mut rng)
+    let out: Vec<u8> = Vec.with_capacity(tokens.len())
+    for i in 0..tokens.len() {
+        out.push(tokens[i].to_u8())
+    }
+    out
+}
+
+pub fn save_gru(path: str, cfg: GruConfig, params: [f32]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(37u64 + params.len() * 4u64)
+    out.push_bytes([84u8, 87u8, 71u8, 82u8])
+    out.push_byte(1u8)
+    out.push_u64_le(cfg.emb)
+    out.push_u64_le(cfg.hidden)
+    out.push_u64_le(cfg.vocab)
+    out.push_u64_le(0u64)
+    for i in 0..params.len() {
+        out.push_u32_le(params[i].to_bits())
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}
+
+pub fn gru_config_from_model(path: str) -> GruConfig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    assert raw.len() >= 37u64
+    assert raw[0] == 84u8 && raw[1] == 87u8 && raw[2] == 71u8 && raw[3] == 82u8
+    GruConfig {
+        emb: read_u64_le(raw, 5u64),
+        hidden: read_u64_le(raw, 13u64),
+        vocab: read_u64_le(raw, 21u64),
+        lr: 0.0f32,
+        weight_decay: 0.0f32,
+    }
+}
+
+pub fn load_gru(path: str) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    assert raw.len() >= 37u64
+    assert raw[0] == 84u8 && raw[1] == 87u8 && raw[2] == 71u8 && raw[3] == 82u8
+    let cfg: GruConfig = GruConfig {
+        emb: read_u64_le(raw, 5u64),
+        hidden: read_u64_le(raw, 13u64),
+        vocab: read_u64_le(raw, 21u64),
+        lr: 0.0f32,
+        weight_decay: 0.0f32,
+    }
+    let n: u64 = gru_param_count(cfg)
+    assert raw.len() >= 37u64 + n * 4u64
+    let params: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let bits: u32 = read_u32_le(raw, 37u64 + i * 4u64)
+        params.push(std.f32.from_bits(bits))
+    }
+    params
+}

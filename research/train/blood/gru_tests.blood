@@ -1,0 +1,132 @@
+namespace tweed_train
+
+fn tiny_gru() -> GruConfig {
+    GruConfig {
+        emb: 8u64,
+        hidden: 16u64,
+        vocab: 256u64,
+        lr: 0.03f32,
+        weight_decay: 0.00001f32,
+    }
+}
+
+fn gru_corpus() -> Vec<u16> {
+    let text: str = "blood is a language\n"
+    let v: Vec<u16> = Vec.with_capacity(64u64)
+    for _ in 0..8 {
+        for i in 0..text.len() {
+            v.push(text.byte(i).to_u16())
+        }
+    }
+    v
+}
+
+test "gru parameter layout is consistent" {
+    let cfg: GruConfig = tiny_gru()
+    let n: u64 = gru_param_count(cfg)
+    let expected: u64 = cfg.vocab * cfg.emb
+        + 3u64 * (cfg.hidden * cfg.emb + cfg.hidden * cfg.hidden + cfg.hidden)
+        + cfg.vocab * cfg.hidden
+        + cfg.vocab
+    assert n == expected
+    assert gru_bo_off(cfg) + cfg.vocab == n
+}
+
+test "gru state is deterministic and probabilities sum to one" {
+    let cfg: GruConfig = tiny_gru()
+    let rng: std.rand.Rng = std.rand.seeded(5u64)
+    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let h: Vec<f32> = gru_zeros(cfg.hidden)
+    let z: Vec<f32> = gru_zeros(cfg.hidden)
+    let r: Vec<f32> = gru_zeros(cfg.hidden)
+    let n: Vec<f32> = gru_zeros(cfg.hidden)
+    let logits: Vec<f32> = gru_zeros(cfg.vocab)
+    let probs: Vec<f32> = gru_zeros(cfg.vocab)
+    gru_step(cfg, params, 98u16, mut h, mut z, mut r, mut n, mut logits, mut probs)
+    let sum: f32 = 0.0f32
+    for i in 0..cfg.vocab {
+        assert probs[i] > 0.0f32
+        sum += probs[i]
+    }
+    assert (sum - 1.0f32).abs() < 0.001f32
+    let h2: Vec<f32> = gru_zeros(cfg.hidden)
+    gru_step(cfg, params, 98u16, mut h2, mut z, mut r, mut n, mut logits, mut probs)
+    for i in 0..cfg.hidden {
+        assert (h[i] - h2[i]).abs() < 0.000001f32
+    }
+}
+
+test "gru bptt lowers loss on a tiny corpus" {
+    let cfg: GruConfig = tiny_gru()
+    let data: Vec<u16> = gru_corpus()
+    let seq: u64 = 8u64
+    let rng: std.rand.Rng = std.rand.seeded(11u64)
+    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let ws: GruWorkspace = gru_workspace(cfg, seq)
+    let before: f32 = 0.0f32
+    for pos in 0..4u64 {
+        before += gru_seq_loss(cfg, params, data, pos * 9u64, seq, mut ws)
+    }
+    before = before / 4.0f32
+    let trained: Vec<f32> = params.clone()
+    gru_train(cfg, mut trained, data, 60u64, 2u64, seq, mut rng)
+    let after: f32 = 0.0f32
+    for pos in 0..4u64 {
+        after += gru_seq_loss(cfg, trained, data, pos * 9u64, seq, mut ws)
+    }
+    after = after / 4.0f32
+    assert after < before
+}
+
+test "gru analytic gradients match finite differences" {
+    let cfg: GruConfig = GruConfig {
+        emb: 4u64,
+        hidden: 6u64,
+        vocab: 16u64,
+        lr: 0.0f32,
+        weight_decay: 0.0f32,
+    }
+    let data: Vec<u16> = [1u16, 2u16, 3u16, 4u16, 5u16]
+    let seq: u64 = 4u64
+    let rng: std.rand.Rng = std.rand.seeded(9u64)
+    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let n: u64 = gru_param_count(cfg)
+    let grads: Vec<f32> = gru_zeros(n)
+    let ws: GruWorkspace = gru_workspace(cfg, seq)
+    gru_forward_seq(cfg, params, data, 0u64, seq, mut ws)
+    gru_backward_seq(cfg, params, data, 0u64, seq, mut grads, mut ws, 1.0f32)
+    let indices: Vec<u64> = [
+        0u64,
+        gru_wz_off(cfg),
+        gru_uz_off(cfg) + 1u64,
+        gru_wn_off(cfg) + 2u64,
+        gru_un_off(cfg) + 3u64,
+        gru_bz_off(cfg),
+        gru_br_off(cfg),
+        gru_bn_off(cfg) + 1u64,
+        gru_wo_off(cfg) + 2u64,
+        gru_bo_off(cfg) + 3u64,
+    ]
+    let eps: f32 = 0.001f32
+    for idx in indices {
+        let saved: f32 = params[idx]
+        let work: Vec<f32> = params.clone()
+        work[idx] = saved + eps
+        let plus: f32 = gru_seq_loss(cfg, work, data, 0u64, seq, mut ws) * seq.to_f32()
+        work[idx] = saved - eps
+        let minus: f32 = gru_seq_loss(cfg, work, data, 0u64, seq, mut ws) * seq.to_f32()
+        let numeric: f32 = (plus - minus) / (2.0f32 * eps)
+        let analytic: f32 = grads[idx]
+        let diff: f32 = (numeric - analytic).abs()
+        let tol: f32 = 0.002f32 + 0.02f32 * analytic.abs()
+        assert diff < tol
+    }
+}
+
+test "gru generation respects max length" {
+    let cfg: GruConfig = tiny_gru()
+    let rng: std.rand.Rng = std.rand.seeded(3u64)
+    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let out: Vec<u8> = gru_generate(cfg, params, "\n", 12u64, 0.8f32, mut rng)
+    assert out.len() > 0u64 && out.len() <= 12u64
+}

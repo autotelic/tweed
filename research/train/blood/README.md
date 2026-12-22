@@ -1,83 +1,93 @@
 # Blood tweet-model trainer
 
-A from-scratch, dependency-free neural language model trainer written in Blood.
-It reads the Anomaly tweet corpus and trains a tiny byte-level model:
+A from-scratch neural language model trainer written entirely in Blood.
+It reads the Anomaly tweet corpus plus the fun handoff posts and trains either:
 
-```
-last 24 bytes -> embedding lookup (12 dims each) -> tanh hidden (96) -> softmax(256 bytes)
-```
+- a byte-level GRU (`train-gru` / `sample-gru`), or
+- a word/punctuation-token GRU with a 2048-token vocabulary (`train-wgru` / `sample-wgru`),
+- plus the original fixed-window byte MLP (`train` / `sample`) kept for comparison.
 
-With the sample config below the whole model is **55,648 parameters** (~217 KB f32).
-Training uses manual backpropagation + Adam and runs natively in about **97 s** for
-160,000 steps on an M4.
+Corpus preparation and tokenization are also Blood (`prep.blood`); there is no
+Bun/TypeScript prep step anymore.
 
 ## Build and test
 
-Requires Blood (`~/.blood/bin/blood`), `wasm-ld` only for wasm targets, and Bun for
-the corpus extraction script.
+Requires Blood (`~/.blood/bin/blood`). `wasm-ld` is not needed for this native
+binary.
 
 ```sh
 sh research/train/blood/build.sh
 ```
 
-`build.sh` extracts the 614 unique tweets from `research/corpus/anomaly-tweets.jsonl`
-into `data/tweets.txt`, runs `blood load`, `blood test`, `blood check`, `blood lint`,
-and builds the native `tweed_train` binary.
+`build.sh` runs `blood load`, `blood test`, `blood check`, `blood lint`, builds
+`tweed_train`, then runs:
 
-## Train
+```sh
+./tweed_train prep ../../corpus/anomaly-tweets.jsonl ../../corpus/fun-handoff-posts.txt data
+```
+
+That writes `data/tweets.txt`, `data/fun-posts.txt`, `data/corpus.txt`,
+`data/vocab.txt` (id 0 = `<unk>`, id 10 = `<eol>`), and `data/words.u16`
+(little-endian u16 token ids).
+
+## Train and sample
 
 ```sh
 cd research/train/blood
 
-# small default model: 20,784 params, ~0.6 s for 4,000 steps
-./tweed_train train data/tweets.txt model.bin 4000 4 16 8 48 0.004 1
+# word-level GRU (the best model so far)
+./tweed_train train-wgru data/words.u16 wgru.bin 20000 2 32 20 80 0.0025 1
+./tweed_train sample-wgru wgru.bin data/vocab.txt 10 70 0.7 3 40
 
-# larger config used for the sample run below
-./tweed_train train data/tweets.txt model96.bin 160000 8 24 12 96 0.003 1
+# byte-level GRU
+./tweed_train train-gru data/tweets.txt gru.bin 30000 2 32 16 64 0.003 1
+./tweed_train sample-gru gru.bin "" 10 140 0.7 3
 ```
 
-Positional arguments for `train`:
+Argument orders:
 
 ```
+prep <tweets.jsonl> <fun-posts.txt> <out-dir>
+train-wgru <words.u16> <out> [steps] [batch] [seq] [emb] [hidden] [lr] [seed]
+sample-wgru <model> <vocab> [n] [max] [temp] [seed] [top_k]
+train-gru <data> <out> [steps] [batch] [seq] [emb] [hidden] [lr] [seed]
+sample-gru <model> [prompt] [n] [max] [temp] [seed] [top_k]
 train <data> <out> [steps] [batch] [window] [emb] [hidden] [lr] [seed]
+sample <model> [prompt] [n] [max] [temp] [seed]
 ```
 
-`data` is newline-separated tweets. Each line is a document; newline is the stop
-byte at sampling time.
+`top_k` masks all but the k highest logits (and token 0 is always masked).
+Sampling stops on `<eol>` / newline.
 
-## Sample
+## Model
 
-```sh
-./tweed_train sample model96.bin "
-" 10 140 0.8 3
-```
-
-Positional arguments for `sample`:
-
-```
-sample <model> [prompt] [n] [max_new] [temp] [seed]
-```
-
-`temp 0` is greedy decoding; a prompt ending in a newline asks the model to start
-a fresh tweet.
+Word GRU (`train-wgru` defaults): token embedding (16 dims) -> single GRU layer
+(hidden 64) -> softmax over 2048 tokens, ~181K params (~709 KB f32). The hidden
+state starts at zero at the beginning of each document and carries across
+32-token chunks within a line; backprop is truncated per chunk. Adam with
+gradient-norm clipping.
 
 ## Measured
 
-| config | params | steps | time | eval loss |
+| model | params | steps | time | eval loss |
 | --- | ---: | ---: | ---: | --- |
-| window 16, emb 8, hidden 48 | 20,784 | 4,000 | 0.6 s | 5.55 -> 3.60 |
-| window 24, emb 8, hidden 64 | 31,040 | 40,000 | 12.4 s | 5.53 -> 3.07 |
-| window 24, emb 12, hidden 96 | 55,648 | 160,000 | 97.1 s | 5.52 -> 2.21 |
+| byte MLP window 24, hidden 96 | 55,648 | 160,000 | 97 s | 5.52 -> 2.21 |
+| byte GRU hidden 64, emb 16 | 36,288 | 30,000 | 195 s | 5.55 -> 1.85 |
+| word GRU hidden 64, emb 16, vocab 2048 | 181,440 | 8,000 | 73 s | 7.63 -> 3.73 |
+| word GRU hidden 80, emb 20, vocab 2048 | 231,088 | 20,000 | 229 s | 7.62 -> 3.86 |
 
-The trainer is real (a synthetic single-line corpus overfits to loss 0.0005 and
-reproduces it exactly), but the fixed 24-byte MLP still produces word-salad at
-this capacity: it learns spelling and local word shapes, not long-range tweet
-coherence. The next model step is a small recurrent or attention block, or a
-word/subword tokenizer, while keeping the same Blood training loop and Adam.
+The word model is a real step up: it produces grammatical handoff-post shapes
+(`nothing needed`, `review and merge`, `tests updated`) rather than character
+salad. It is still not reliably funny or sardonic in the Anomaly co voice —
+samples range from genuinely dry to generic/ungrammatical. The next quality
+work is a better training objective/data mix and a humor-aware selection gate,
+not just lower cross-entropy.
 
 ## Files
 
-- `main.blood` — model, forward/backward, Adam, save/load, sampling, CLI.
-- `main_tests.blood` — softmax, forward, backprop-lowers-loss, context, sampling tests.
-- `prep_corpus.ts` — extracts `data/tweets.txt` from the committed tweet corpus.
-- `build.sh` — test/check/lint/build gate.
+- `main.blood` — MLP, GRU CLI commands, shared softmax/sampling/token decoding.
+- `gru.blood` — GRU forward, BPTT backward, Adam, line-based training, generation.
+- `prep.blood` — Blood corpus prep and tokenizer.
+- `main_tests.blood`, `gru_tests.blood` — MLP/GRU/tokenizer tests, including a
+  finite-difference gradient check for the GRU.
+- `build.sh` — test/check/lint/build/prep gate.

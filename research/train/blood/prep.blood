@@ -1,0 +1,253 @@
+namespace tweed_train
+
+/// Corpus preparation in Blood: parse the Anomaly tweet JSONL, merge the fun
+/// handoff posts, tokenize into word/punctuation tokens, and write the vocab +
+/// little-endian u16 token stream used by the word GRU trainer.
+@derive(std.Json)
+pub struct TweetRow {
+    handle: str,
+    text: str,
+    time: str,
+}
+
+fn is_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 95u8
+        || b == 39u8
+}
+
+fn normalize_text(text: str) -> str fails { std.Malformed } {
+    let b: [u8] = text
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(b.len())
+    let pending_space: bool = false
+    for i in 0..b.len() {
+        let c: u8 = b[i]
+        if is_space_byte(c) {
+            if out.len() > 0u64 {
+                pending_space = true
+            }
+        } else {
+            if pending_space {
+                out.push_byte(32u8)
+                pending_space = false
+            }
+            out.push_byte(c)
+        }
+    }
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out))?
+}
+
+fn parse_tweet_line(line: str) -> Option<str> {
+    try {
+        let row: TweetRow = std.json.decode<TweetRow>(line)?
+        let text: str = normalize_text(row.text)?
+        if text.len() == 0u64 { .None } else { .Some(text) }
+    } catch {
+        std.json.Bad { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+fn match_at(b: [u8], at: u64, lit: str) -> bool {
+    if at + lit.len() > b.len() {
+        return false
+    }
+    for i in 0..lit.len() {
+        if b[at + i] != lit.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+fn is_url_at(b: [u8], at: u64) -> bool {
+    match_at(b, at, "http://") || match_at(b, at, "https://")
+}
+
+pub fn tokenize_line(text: str) -> Vec<str> {
+    let b: [u8] = text
+    let out: Vec<str> = Vec.with_capacity(48u64)
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c: u8 = b[i]
+        if is_space_byte(c) {
+            i += 1u64
+            continue
+        }
+        let start: u64 = i
+        if is_url_at(b, i) {
+            i += 4u64
+            while i < b.len() && !is_space_byte(b[i]) {
+                i += 1u64
+            }
+        } else if (c == 64u8 || c == 35u8) && i + 1u64 < b.len() && is_word_byte(b[i + 1u64]) {
+            i += 2u64
+            while i < b.len() && is_word_byte(b[i]) {
+                i += 1u64
+            }
+        } else if is_word_byte(c) {
+            i += 1u64
+            while i < b.len() {
+                if is_word_byte(b[i]) {
+                    i += 1u64
+                } else if (b[i] == 46u8 || b[i] == 45u8)
+                    && i + 1u64 < b.len()
+                    && is_word_byte(b[i + 1u64])
+                {
+                    i += 1u64
+                } else {
+                    break
+                }
+            }
+        } else if c >= 128u8 {
+            let n: u64 = if c < 224u8 { 2u64 } else if c < 240u8 { 3u64 } else { 4u64 }
+            i += n
+            if i > b.len() {
+                i = b.len()
+            }
+        } else {
+            i += 1u64
+        }
+        out.push(text[start..i].clone())
+    }
+    out
+}
+
+fn write_text_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+}
+
+fn write_lines(path: str, lines: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    for i in 0..lines.len() {
+        out.push_str(lines[i])
+        out.push_byte(10u8)
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}
+
+pub fn run_prep(
+    tweets_jsonl: str,
+    fun_posts_path: str,
+    out_dir: str,
+) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let jsonl: str = std.sys.Fs.read_text(tweets_jsonl)?
+    let raw_lines: Vec<str> = jsonl.lines()
+    let tweets: Vec<str> = Vec.with_capacity(raw_lines.len())
+    let seen: std.Set<str> = std.Set.new()
+    for i in 0..raw_lines.len() {
+        let line: str = raw_lines[i]
+        if line.trim().len() == 0u64 {
+            continue
+        }
+        if parse_tweet_line(line) is .Some(text) {
+            if !seen.contains(text.clone()) {
+                seen.insert(text.clone())
+                tweets.push(text)
+            }
+        }
+    }
+    let fun_lines: Vec<str> = if std.sys.Fs.exists(fun_posts_path)? {
+        let raw: str = std.sys.Fs.read_text(fun_posts_path)?
+        let src: Vec<str> = raw.lines()
+        let cleaned: Vec<str> = Vec.with_capacity(src.len())
+        for i in 0..src.len() {
+            let t: str = normalize_text(src[i])?
+            if t.len() > 0u64 {
+                cleaned.push(t)
+            }
+        }
+        cleaned
+    } else {
+        Vec.with_capacity(0u64)
+    };
+
+    write_lines(std.path.join(out_dir, "tweets.txt"), tweets)?
+    write_lines(std.path.join(out_dir, "fun-posts.txt"), fun_lines)?
+    let docs: Vec<str> = Vec.with_capacity(tweets.len() + fun_lines.len())
+    for i in 0..tweets.len() {
+        docs.push(tweets[i].clone())
+    }
+    for i in 0..fun_lines.len() {
+        docs.push(fun_lines[i].clone())
+    }
+    write_lines(std.path.join(out_dir, "corpus.txt"), docs)?
+
+    let counts: std.Map<str, u64> = std.Map.new()
+    for i in 0..docs.len() {
+        let toks: Vec<str> = tokenize_line(docs[i])
+        for j in 0..toks.len() {
+            let tok: str = toks[j].clone()
+            let n: u64 = counts.lookup_str(tok.clone()) ?? 0u64
+            counts.insert_str_view(tok, n + 1u64)
+        }
+    }
+    let entries: Vec<(str, u64)> = counts.entries()
+    entries.sort_by(|a: (str, u64), b: (str, u64)| -> std.Ordering {
+        let by_count = b.1.cmp(a.1)
+        if by_count == .Equal { a.0.cmp(b.0) } else { by_count }
+    })
+
+    let vocab_size: u64 = 2048u64
+    let unk_id: u64 = 0u64
+    let eol_id: u64 = 10u64
+    let vocab: Vec<str> = Vec.with_capacity(vocab_size)
+    for _ in 0..vocab_size {
+        vocab.push("<unk>")
+    }
+    vocab[eol_id] = "<eol>"
+    let next_id: u64 = 1u64
+    for i in 0..entries.len() {
+        if next_id == eol_id {
+            next_id += 1u64
+        }
+        if next_id >= vocab_size {
+            break
+        }
+        vocab[next_id] = entries[i].0.clone()
+        next_id += 1u64
+    }
+    write_lines(std.path.join(out_dir, "vocab.txt"), vocab)?
+
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in 0..vocab_size {
+        if id != unk_id && id != eol_id {
+            ids.insert_str_view(vocab[id].clone(), id.to_u16())
+        }
+    }
+    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192u64)
+    let token_count: u64 = 0u64
+    for i in 0..docs.len() {
+        let toks: Vec<str> = tokenize_line(docs[i])
+        for j in 0..toks.len() {
+            let id: u16 = ids.lookup_str(toks[j].clone()) ?? unk_id.to_u16()
+            raw.push_u16_le(id)
+            token_count += 1u64
+        }
+        raw.push_u16_le(eol_id.to_u16())
+    }
+    std.sys.Fs.write(std.path.join(out_dir, "words.u16"), std.bytes.Bytes.into_vec(move raw))?
+    print_line("wrote ${tweets.len()} tweets, ${fun_lines.len()} fun posts; ${token_count} word tokens, vocab ${vocab_size} -> ${out_dir}")?
+}
+
+test "tokenizer keeps handles, decimals and punctuation" {
+    let toks: Vec<str> = tokenize_line("jig 0.7.0 @opencode #1866 — ok.")
+    assert toks.len() == 7u64
+    assert toks[0] == "jig"
+    assert toks[1] == "0.7.0"
+    assert toks[2] == "@opencode"
+    assert toks[3] == "#1866"
+    assert toks[4] == "—"
+    assert toks[5] == "ok"
+    assert toks[6] == "."
+}
+
+test "normalization collapses whitespace" {
+    assert normalize_text("  a \t b\n c ")? == "a b c"
+}
