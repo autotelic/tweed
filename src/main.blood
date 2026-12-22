@@ -1,0 +1,128 @@
+namespace tweed
+
+@derive(std.Json)
+struct StateRow {
+    key: str,
+    source: str,
+    state: str,
+    title: str,
+    directory: str,
+    model: Option<str> = .None,
+    updatedAt: u64,
+    lastTool: Option<str> = .None,
+    excerpt: str,
+}
+
+@derive(std.Json)
+struct StateBody {
+    sessions: Vec<StateRow>,
+    warnings: Vec<str>,
+}
+
+fn parse_u64_arg(s: str, fallback: u64) -> u64 {
+    try {
+        std.num.parse_u64(s)?
+    } catch {
+        std.Malformed { at: _ } => fallback,
+        std.Overflow { .. } => fallback,
+    }
+}
+
+fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len + 1u64)
+    out.push_str(text)
+    out.push_byte(10u8)
+    std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
+}
+
+fn run_cli() -> () needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let args: Vec<str> = std.os.args()
+    let cmd: str = if args.len() > 0u64 { args[0] } else { "help" }
+    if cmd == "serve" {
+        let cfg: TweedConfig = load_config()
+        let i: u64 = 1u64
+        while i < args.len() {
+            if args[i] == "--port" && i + 1u64 < args.len() {
+                cfg.port = parse_u64_arg(args[i + 1u64], cfg.port)
+                i += 2u64
+            } else if args[i] == "--interval" && i + 1u64 < args.len() {
+                cfg.intervalMinutes = parse_u64_arg(args[i + 1u64], cfg.intervalMinutes)
+                i += 2u64
+            } else {
+                i += 1u64
+            }
+        }
+        print_line("[tweed] bridge  http://127.0.0.1:${cfg.port}")?
+        print_line("[tweed] feed    ${feed_path(cfg)}")?
+        print_line("[tweed] cadence ${cfg.intervalMinutes}m · ${cfg.model}")?
+        try {
+            serve(cfg)?
+        } catch {
+            std.os.Errno { code: _ } => {
+                print_line("[tweed] could not bind port ${cfg.port}")?
+                return ()
+            },
+        }
+    } else if cmd == "once" {
+        let cfg: TweedConfig = load_config()
+        let feed: Feed = generate_feed(cfg)
+        try {
+            write_feed(cfg, feed)?
+        } catch {
+            std.sys.IoError { kind: _, path: _ } => {
+                print_line("[tweed] could not write feed")?
+                return ()
+            },
+        }
+        print_line("[tweed] wrote ${feed.itemCount} posts to ${feed_path(cfg)} via ${feed.model}")?
+        if feed.warnings is .Some(warnings) {
+            for i in 0..warnings.len() {
+                print_line("[tweed] warning: ${warnings[i]}")?
+            }
+        }
+    } else if cmd == "state" {
+        let cfg: TweedConfig = load_config()
+        let now: u64 = now_ms()
+        let collected: Collected = collect_sessions(cfg, now)
+        let rows: Vec<StateRow> = Vec.with_capacity(collected.sessions.len())
+        for i in 0..collected.sessions.len() {
+            let s: Session = collected.sessions[i]
+            rows.push(StateRow {
+                key: s.key.clone(),
+                source: s.source,
+                state: s.state,
+                title: s.title,
+                directory: s.directory,
+                model: s.model,
+                updatedAt: s.updatedAt,
+                lastTool: s.lastTool,
+                excerpt: clamp(s.lastText, 240u64),
+            })
+        }
+        let body: StateBody = StateBody { sessions: rows, warnings: collected.warnings }
+        print_line(std.json.format_pretty(std.json.encode(body)) ?? std.json.encode(body))?
+    } else if cmd == "feed" {
+        let cfg: TweedConfig = load_config()
+        if read_feed(cfg) is .Some(feed) {
+            print_line(std.json.format_pretty(std.json.encode(feed)) ?? std.json.encode(feed))?
+        } else {
+            print_line("{\"items\": []}")?
+        }
+    } else if cmd == "config" {
+        let cfg: TweedConfig = load_config()
+        print_line(config_path(cfg))?
+        print_line(std.json.format_pretty(std.json.encode(cfg)) ?? std.json.encode(cfg))?
+    } else {
+        print_line("tweed 0.1.0")?
+        print_line("usage: tweed <serve [--port N] [--interval N] | once | state | feed | config>")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock, std.sys.Env } {
+    try {
+        run_cli()?
+        0u8
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => 1u8,
+    }
+}

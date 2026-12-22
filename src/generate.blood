@@ -1,0 +1,145 @@
+namespace tweed
+
+pub fn empty_feed(cfg: TweedConfig) -> Feed {
+    let warnings: Vec<str> = Vec.with_capacity(1u64)
+    warnings.push("no feed generated yet")
+    Feed {
+        version: 1u64,
+        generatedAt: 0u64,
+        model: cfg.model.clone(),
+        itemCount: 0u64,
+        items: Vec.with_capacity(0u64),
+        warnings: .Some(warnings),
+    }
+}
+
+fn fallback_text(session: Session) -> str {
+    let opening: str = if session.state == "working" { "Still in the loop" }
+        else if session.state == "blocked" { "Blocked" }
+        else { "Parked for now" }
+    let body: str = clamp(session.lastText, 170u64)
+    if body.len() > 0u64 {
+        "${opening}: ${session.title}. ${body}"
+    } else {
+        "${opening}: ${session.title}."
+    }
+}
+
+fn to_item(session: Session, text: str) -> FeedItem {
+    let author: Author = author_for(session)
+    let digest: str = sha256_hex("${session.key}:${text}")
+    let id: str = "tw_${digest[0u64..12u64]}"
+    let detail: FeedDetail = FeedDetail {
+        title: clamp(session.title, 400u64),
+        lastText: clamp(session.lastText, 3000u64),
+        lastTool: session.lastTool.clone(),
+    }
+    let metrics: Metrics = Metrics {
+        model: session.model.clone(),
+        tokens: if session.tokens > 0u64 { .Some(session.tokens) } else { .None },
+        cost: if session.cost > 0.0f64 { .Some(session.cost) } else { .None },
+        tool: session.lastTool.clone(),
+        messages: if session.messageCount > 0u64 { .Some(session.messageCount) } else { .None },
+        tools: if session.toolCount > 0u64 { .Some(session.toolCount) } else { .None },
+    }
+    FeedItem {
+        id,
+        sessionKey: session.key.clone(),
+        source: session.source.clone(),
+        sessionId: session.id.clone(),
+        directory: if session.directory.len() > 0u64 { .Some(session.directory.clone()) } else { .None },
+        author,
+        timestamp: session.updatedAt,
+        text: clamp(text, 240u64),
+        spark: .None,
+        detail: .Some(detail),
+        quote: .None,
+        quoted: session.quoted.clone(),
+        status: session.state.clone(),
+        metrics,
+        actions: row_actions(),
+    }
+}
+
+fn material_session(session: Session) -> bool {
+    if session.lastText.len() >= 20u64 {
+        return true
+    }
+    session.handoff is .Some(kind) && kind != "progress"
+}
+
+pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Process, std.sys.Clock } {
+    let started: u64 = now_ms()
+    let collected: Collected = collect_sessions(cfg, started)
+    let with_material: Vec<Session> = Vec.with_capacity(collected.sessions.len())
+    for i in 0..collected.sessions.len() {
+        if material_session(collected.sessions[i]) {
+            with_material.push(collected.sessions[i].clone())
+        }
+    }
+    let sessions: Vec<Session> = if with_material.len() > 0u64 { with_material } else { collected.sessions }
+    let warnings: Vec<str> = Vec.with_capacity(collected.warnings.len() + 1u64)
+    for i in 0..collected.warnings.len() {
+        warnings.push(collected.warnings[i].clone())
+    }
+    if sessions.len() == 0u64 {
+        warnings.push("nothing to tweet yet")
+        return Feed {
+            version: 1u64,
+            generatedAt: started,
+            model: cfg.model.clone(),
+            itemCount: 0u64,
+            items: Vec.with_capacity(0u64),
+            warnings: .Some(warnings),
+        }
+    }
+    let items: Vec<FeedItem> = Vec.with_capacity(sessions.len())
+    for i in 0..sessions.len() {
+        let session: Session = sessions[i]
+        let result: HandoffResult = write_handoff(session)
+        let fallback: str = fallback_text(session)
+        let text: str = if result.dropped || result.post.len() < 20u64 {
+            handoff_line(session, result.beat)
+        } else {
+            result.post
+        }
+        if text.len() == 0u64 {
+            text = fallback
+        }
+        items.push(to_item(session, text))
+    }
+    Feed {
+        version: 1u64,
+        generatedAt: now_ms(),
+        model: "voicepack:4.6kb",
+        itemCount: items.len(),
+        items,
+        warnings: if warnings.len() > 0u64 { .Some(warnings) } else { .None },
+    }
+}
+
+pub fn read_feed(cfg: TweedConfig) -> Option<Feed> needs { std.sys.Host } {
+    let path: str = feed_path(cfg)
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { kind: _, path: _ } => false }
+    if !exists {
+        return .None
+    }
+    try {
+        let raw: str = std.sys.Fs.read_text(path)?
+        let feed: Feed = std.json.decode<Feed>(raw)?
+        .Some(feed)
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => .None,
+        std.Malformed { at: _ } => .None,
+        std.json.Bad { .. } => .None,
+    }
+}
+
+pub fn write_feed(cfg: TweedConfig, feed: Feed) needs { std.sys.Host } fails { std.sys.IoError } {
+    let path: str = feed_path(cfg)
+    let home: str = cfg.home
+    std.sys.Fs.make_dir_all(home)?
+    let text: str = std.json.encode(feed)
+    let bytes: Vec<u8> = std.bytes.of_str("${text}\n")
+    std.sys.Fs.write_atomic(path, bytes)?
+}

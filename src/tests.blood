@@ -1,0 +1,80 @@
+namespace tweed
+
+test "clamp collapses whitespace and truncates" {
+    assert clamp("  hello   world  ", 100u64) == "hello world"
+    let cut: str = clamp("one two three four", 10u64)
+    assert cut.len() <= 12u64 && cut.ends_with("…")
+}
+
+test "author_for uses project and topic, stable handle" {
+    let session: Session = Session {
+        key: "opencode:ses_test",
+        source: "opencode",
+        id: "ses_test",
+        title: "Fix merge conflict in the cache table",
+        directory: "/Users/someone/autotelic/jig",
+        state: "idle",
+        updatedAt: 1000u64,
+        lastText: "the cache table migration is ready",
+        recent: Vec.with_capacity(0u64),
+    }
+    let author: Author = author_for(session)
+    assert author.name == "Jig Merge"
+    assert author.handle.starts_with("@")
+    assert author.hue < 360u64
+}
+
+test "clean_beat strips markdown and hedges" {
+    let beat: str = clean_beat("Honestly, **done** with the `thing`.")
+    assert beat == "done with the thing."
+}
+
+test "handoff classification and tag" {
+    let question: Session = Session {
+        key: "opencode:q",
+        source: "opencode",
+        id: "q",
+        title: "Test",
+        directory: "",
+        state: "idle",
+        updatedAt: 1000u64,
+        lastText: "the migration is applied. which option should we pick next?",
+        recent: Vec.with_capacity(0u64),
+    }
+    assert detect_handoff(question) == "question"
+    let approval: Session = Session {
+        key: "opencode:a",
+        source: "opencode",
+        id: "a",
+        title: "Test",
+        directory: "",
+        state: "idle",
+        updatedAt: 1000u64,
+        lastText: "the build is green and ready to approve.",
+        recent: Vec.with_capacity(0u64),
+    }
+    assert detect_handoff(approval) == "approval"
+    let result: HandoffResult = write_handoff(approval)
+    assert !result.dropped
+    assert result.post.contains("go?") || result.post.contains("approve?")
+}
+
+test "feed item has the six X slots and stable id" {
+    let session: Session = Session {
+        key: "pi:abc",
+        source: "pi",
+        id: "abc",
+        title: "Fix the build",
+        directory: "/Users/someone/work/tweed",
+        state: "working",
+        updatedAt: 1000u64,
+        lastText: "the build is green",
+        recent: Vec.with_capacity(0u64),
+    }
+    let item: FeedItem = to_item(session, "the build is green")
+    assert item.actions.len() == 6u64
+    assert item.actions[0] == "prompt"
+    assert item.actions[3] == "open"
+    assert item.id.starts_with("tw_")
+    assert item.id.len() == 15u64
+}

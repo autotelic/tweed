@@ -1,0 +1,86 @@
+namespace tweed
+
+@derive(std.Json)
+pub struct TweedConfig {
+    port: u64 = 4747u64,
+    intervalMinutes: u64 = 15u64,
+    model: str = "deepseek-v4.1-flash",
+    writer: str = "beat",
+    lookbackHours: u64 = 48u64,
+    maxSessions: u64 = 10u64,
+    excludeDirectories: Vec<str> = [],
+    home: str = "",
+    herdrBin: str = "",
+    piIntercomCli: str = "",
+    piSessionsDir: str = "",
+    opencodeDb: str = "",
+    opencodeBin: str = "opencode",
+    piBin: str = "pi",
+    sqliteBin: str = "/usr/bin/sqlite3",
+    nodeBin: str = "node",
+}
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback
+}
+
+fn fill_derived(move cfg: TweedConfig, homeDir: str) -> TweedConfig needs { std.sys.Env } {
+    cfg.home = env_or("TWEED_HOME", std.path.join(homeDir, ".tweed"))
+    cfg.herdrBin = std.path.join(homeDir, ".local/bin/herdr")
+    cfg.piIntercomCli = std.path.join(homeDir, ".pi/agent/npm/node_modules/pi-intercom/cli.mjs")
+    cfg.piSessionsDir = std.path.join(homeDir, ".pi/agent/sessions")
+    cfg.opencodeDb = std.path.join(homeDir, ".local/share/opencode/opencode.db")
+    cfg
+}
+
+pub fn default_config(homeDir: str) -> TweedConfig needs { std.sys.Env } {
+    let cfg: TweedConfig = TweedConfig {
+        excludeDirectories: [std.path.join(homeDir, "autotelic/tweed")],
+    }
+    fill_derived(cfg, homeDir)
+}
+
+pub fn config_path(cfg: TweedConfig) -> str {
+    std.path.join(cfg.home, "config.json")
+}
+
+pub fn feed_path(cfg: TweedConfig) -> str {
+    std.path.join(cfg.home, "feed.json")
+}
+
+pub fn log_path(cfg: TweedConfig) -> str {
+    std.path.join(cfg.home, "logs/bridge.log")
+}
+
+fn write_default_config(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text: str = "{\n  \"port\": 4747,\n  \"intervalMinutes\": 15,\n  \"model\": \"deepseek-v4.1-flash\",\n  \"writer\": \"beat\",\n  \"lookbackHours\": 48,\n  \"maxSessions\": 10,\n  \"excludeDirectories\": []\n}\n"
+    std.sys.write_text(path, text)?
+}
+
+// Missing or malformed config yields defaults; partial files merge over defaults.
+pub fn load_config() -> TweedConfig needs { std.sys.Host, std.sys.Env, std.sys.Fs } {
+    let homeDir: str = env_or("HOME", "/Users/togmund")
+    let fallback: TweedConfig = default_config(homeDir)
+    let home: str = env_or("TWEED_HOME", std.path.join(homeDir, ".tweed"))
+    std.sys.Fs.make_dir_all(home) ?? ()
+    std.sys.Fs.make_dir_all(std.path.join(home, "logs")) ?? ()
+    let path: str = std.path.join(home, "config.json")
+    let exists: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => false,
+    }
+    if !exists {
+        write_default_config(path) ?? ()
+        return fallback
+    }
+    try {
+        let raw: str = std.sys.Fs.read_text(path)?
+        let cfg: TweedConfig = std.json.decode<TweedConfig>(raw)?
+        fill_derived(cfg, homeDir)
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => fallback,
+        std.Malformed { at: _ } => fallback,
+        std.json.Bad { .. } => fallback,
+    }
+}

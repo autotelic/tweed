@@ -21,3 +21,6 @@ research/browser-runtime/node_modules/
 research/browser-runtime/dist/
 research/browser-runtime/extension/*.map
 research/browser-runtime/models/
+
+# Blood bridge binary (built by ./build.sh)
+bin/

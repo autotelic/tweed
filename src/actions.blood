@@ -1,0 +1,377 @@
+namespace tweed
+
+@derive(std.Json)
+struct HerdrError {
+    message: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct HerdrAgent {
+    value: Option<str> = .None,
+    agent: Option<str> = .None,
+    source: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct HerdrPane {
+    tab_id: Option<str> = .None,
+    cwd: Option<str> = .None,
+    foreground_cwd: Option<str> = .None,
+    agent_session: Option<HerdrAgent> = .None,
+}
+
+@derive(std.Json)
+struct HerdrSnap {
+    panes: Vec<HerdrPane> = [],
+}
+
+@derive(std.Json)
+struct HerdrResult {
+    snapshot: Option<HerdrSnap> = .None,
+    root_pane: Option<HerdrRootPane> = .None,
+}
+
+@derive(std.Json)
+struct HerdrRootPane {
+    pane_id: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct HerdrReply {
+    result: Option<HerdrResult> = .None,
+    error: Option<HerdrError> = .None,
+}
+
+struct HerdrRun {
+    code: i32,
+    stdout: str,
+    stderr: str,
+    reply: Option<HerdrReply>,
+}
+
+fn run_herdr(cfg: TweedConfig, args: Vec<str>) -> HerdrRun needs { std.sys.Process } {
+    let result: (i32, str, str) = run_capture(cfg.herdrBin, args, "")
+    let parsed: Option<HerdrReply> = try {
+        let r: HerdrReply = std.json.decode<HerdrReply>(result.1)?
+        .Some(r)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    HerdrRun { code: result.0, stdout: result.1, stderr: result.2, reply: parsed }
+}
+
+fn herdr_error_message(run: HerdrRun) -> str {
+    if run.reply is .Some(reply) {
+        if reply.error is .Some(err) {
+            if err.message is .Some(msg) && msg.len() > 0u64 {
+                return msg.clone()
+            }
+        }
+    }
+    let err: str = run.stderr.trim().clone()
+    if err.len() > 0u64 { err } else { "herdr request failed" }
+}
+
+fn activate_herdr() needs { std.sys.Process } {
+    let args: Vec<str> = Vec.with_capacity(2u64)
+    args.push("-e")
+    args.push("tell application \"Herdr\" to activate")
+    let _r: (i32, str, str) = run_capture("/usr/bin/osascript", args, "")
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Host } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => false,
+    }
+}
+
+fn shell_quote(s: str) -> str {
+    let out: str = "'"
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == 39u8 {
+            out.push("'\\''")
+        } else {
+            let one: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1u64)
+            one.push_byte(b)
+            out.push(std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move one)))
+        }
+    }
+    out.push("'")
+    out
+}
+
+fn spawn_detached(program: str, args: Vec<str>, cwd: str) -> bool needs { std.sys.Process } {
+    let line: str = "nohup ${shell_quote(program)}"
+    for i in 0..args.len() {
+        line.push(" ${shell_quote(args[i])}")
+    }
+    line.push(" >/dev/null 2>&1 &")
+    let shell_args: Vec<str> = Vec.with_capacity(2u64)
+    shell_args.push("-c")
+    shell_args.push(line)
+    let result: (i32, str, str) = run_capture("/bin/sh", shell_args, cwd)
+    result.0 == 0i32
+}
+
+fn fail_action(message: str) -> ActionResult {
+    ActionResult { ok: false, message: message.clone() }
+}
+
+fn open_in_herdr(cfg: TweedConfig, item: FeedItem) -> ActionResult needs { std.sys.Host, std.sys.Process } {
+    if !path_exists(cfg.herdrBin) {
+        return fail_action("herdr is not installed at ${cfg.herdrBin}")
+    }
+    let id: str = if item.source == "pi" {
+        let parts: Vec<str> = item.sessionKey.split(":")
+        if parts.len() > 0u64 { parts[parts.len() - 1u64].clone() } else { item.sessionId.clone() }
+    } else {
+        item.sessionId.clone()
+    }
+    let snap_args: Vec<str> = Vec.with_capacity(2u64)
+    snap_args.push("api")
+    snap_args.push("snapshot")
+    let snapshot: HerdrRun = run_herdr(cfg, snap_args)
+    if snapshot.code != 0i32 || snapshot.reply is .None || (snapshot.reply is .Some(r) && r.error is .Some(_)) {
+        let msg: str = if snapshot.reply is .Some(r) && r.error is .Some(err) && err.message is .Some(m) && m.len() > 0u64 {
+            m
+        } else {
+            "herdr is not running; start it with `herdr` and try again"
+        }
+        return fail_action(msg)
+    }
+    let match_tab: str = ""
+    if snapshot.reply is .Some(reply) && reply.result is .Some(result) && result.snapshot is .Some(snap) {
+        let panes: Vec<HerdrPane> = snap.panes
+        for i in 0..panes.len() {
+            let pane: HerdrPane = panes[i].clone()
+            let matched: bool = false
+            if pane.agent_session is .Some(agent) {
+                if agent.value is .Some(value) && value.len() > 0u64 {
+                    if value.contains(id) || value.contains(item.sessionId) {
+                        matched = true
+                    }
+                }
+            }
+            if !matched {
+                let cwd: str = if pane.foreground_cwd is .Some(v) { v.clone() } else if pane.cwd is .Some(v) { v.clone() } else { "" }
+                if cwd == (item.directory ?? "") && cwd.len() > 0u64 {
+                    if pane.agent_session is .Some(agent) {
+                        let a: str = if agent.agent is .Some(v) { v.clone() } else { "" }
+                        let s: str = if agent.source is .Some(v) { v.clone() } else { "" }
+                        if a == item.source || s.contains(item.source) {
+                            matched = true
+                        }
+                    }
+                }
+            }
+            if matched && pane.tab_id is .Some(tab) {
+                match_tab = tab
+                break
+            }
+        }
+    }
+    if match_tab.len() > 0u64 {
+        let focus_args: Vec<str> = Vec.with_capacity(3u64)
+        focus_args.push("tab")
+        focus_args.push("focus")
+        focus_args.push(match_tab.clone())
+        let focused: HerdrRun = run_herdr(cfg, focus_args)
+        if focused.code != 0i32 {
+            return fail_action(if focused.stderr.trim().len() > 0u64 { focused.stderr.trim().clone() } else { "could not focus the herdr tab" })
+        }
+        activate_herdr()
+        return ActionResult { ok: true, message: "focused herdr ${match_tab}" }
+    }
+    let cwd: str = if item.directory is .Some(d) && d.len() > 0u64 { d } else { "/tmp" }
+    let create_args: Vec<str> = Vec.with_capacity(7u64)
+    create_args.push("tab")
+    create_args.push("create")
+    create_args.push("--cwd")
+    create_args.push(cwd.clone())
+    create_args.push("--label")
+    create_args.push("${item.source} ${id}")
+    create_args.push("--focus")
+    let created: HerdrRun = run_herdr(cfg, create_args)
+    let pane_id: str = ""
+    if created.reply is .Some(reply) && reply.result is .Some(result) && result.root_pane is .Some(root) {
+        if root.pane_id is .Some(pid) {
+            pane_id = pid
+        }
+    }
+    if pane_id.len() == 0u64 {
+        return fail_action(if created.stderr.trim().len() > 0u64 { created.stderr.trim().clone() } else { "herdr did not return a new pane" })
+    }
+    let raw_name: str = lowercase_ascii("${item.source}-${id}")
+    let name_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    for i in 0..raw_name.len() {
+        if name_buf.len() >= 32u64 { break }
+        let b: u8 = raw_name.byte(i)
+        if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 45u8 {
+            name_buf.push_byte(b)
+        } else {
+            name_buf.push_byte(45u8)
+        }
+    }
+    let agent_name: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move name_buf))
+    let start_args: Vec<str> = Vec.with_capacity(12u64)
+    start_args.push("agent")
+    start_args.push("start")
+    start_args.push(agent_name.clone())
+    start_args.push("--kind")
+    start_args.push(item.source.clone())
+    start_args.push("--pane")
+    start_args.push(pane_id.clone())
+    start_args.push("--timeout")
+    start_args.push("15000")
+    start_args.push("--")
+    start_args.push("--session")
+    start_args.push(id.clone())
+    let started: HerdrRun = run_herdr(cfg, start_args)
+    let attempts: u64 = 0u64
+    while (started.code != 0i32 || (started.reply is .Some(r) && r.error is .Some(_))) && attempts < 20u64 {
+        let combined: str = lowercase_ascii("${started.stderr} ${started.stdout}")
+        let busy: bool = combined.contains("not an available shell") || combined.contains("agent_pane_busy") || combined.contains("not an interactive shell") || combined.contains("not ready")
+        if !busy {
+            break
+        }
+        std.time.sleep(std.time.millis(350i64))
+        // rebuild args because run_herdr consumes them
+        let retry_args: Vec<str> = Vec.with_capacity(12u64)
+        retry_args.push("agent")
+        retry_args.push("start")
+        retry_args.push(agent_name.clone())
+        retry_args.push("--kind")
+        retry_args.push(item.source.clone())
+        retry_args.push("--pane")
+        retry_args.push(pane_id.clone())
+        retry_args.push("--timeout")
+        retry_args.push("15000")
+        retry_args.push("--")
+        retry_args.push("--session")
+        retry_args.push(id.clone())
+        started = run_herdr(cfg, retry_args)
+        attempts += 1u64
+    }
+    if started.code != 0i32 || (started.reply is .Some(r) && r.error is .Some(_)) {
+        return fail_action(herdr_error_message(started))
+    }
+    activate_herdr()
+    ActionResult { ok: true, message: "opened ${item.source} in a new herdr tab" }
+}
+
+fn action_text(request: ActionRequest) -> Option<str> {
+    if request.action == "prompt" {
+        if request.text is .Some(raw) {
+            let text: str = raw.trim().clone()
+            if text.len() == 0u64 || text.len() > 4000u64 {
+                return .None
+            }
+            return .Some(text)
+        }
+        return .None
+    }
+    if request.action == "open" || request.action == "inspect" || request.action == "hold" {
+        return .None
+    }
+    if request.action == "continue" {
+        return .Some("Continue from where you left off. Pick the next concrete step; do not restate the plan.")
+    }
+    if request.action == "approve" {
+        return .Some("Approved. Proceed with the current plan.")
+    }
+    if request.action == "fork" {
+        return .Some("Fork from here and continue independently.")
+    }
+    .None
+}
+
+fn find_item(feed: Feed, item_id: str) -> Option<FeedItem> {
+    for i in 0..feed.items.len() {
+        if feed.items[i].id == item_id {
+            return .Some(feed.items[i].clone())
+        }
+    }
+    .None
+}
+
+fn interact_pi(cfg: TweedConfig, item: FeedItem, text: str) -> ActionResult needs { std.sys.Host, std.sys.Process } {
+    if !path_exists(cfg.piIntercomCli) {
+        return fail_action("pi-intercom is not installed")
+    }
+    let args: Vec<str> = Vec.with_capacity(7u64)
+    args.push(cfg.piIntercomCli.clone())
+    args.push("send")
+    args.push("--to")
+    args.push(item.sessionId.clone())
+    args.push("--text")
+    args.push(text.clone())
+    let outcome: (i32, str, str) = run_capture(cfg.nodeBin, args, "")
+    if outcome.0 != 0i32 {
+        return fail_action(if outcome.2.trim().len() > 0u64 { outcome.2.trim().clone() } else { "pi-intercom exited ${outcome.0}" })
+    }
+    let output: str = lowercase_ascii("${outcome.1}\n${outcome.2}")
+    if output.contains("delivery failed") || output.contains("session not found") {
+        return fail_action(output.trim().clone())
+    }
+    ActionResult { ok: true, message: "sent to ${item.author.handle}" }
+}
+
+fn run_opencode(cfg: TweedConfig, item: FeedItem, text: str, fork: bool) -> ActionResult needs { std.sys.Host, std.sys.Process } {
+    let cwd: str = item.directory ?? ""
+    if cwd.len() == 0u64 || !path_exists(cwd) {
+        return fail_action("session directory is gone: ${cwd}")
+    }
+    let args: Vec<str> = Vec.with_capacity(6u64)
+    args.push("run")
+    args.push("--session")
+    args.push(item.sessionId.clone())
+    if fork {
+        args.push("--fork")
+    }
+    args.push(text.clone())
+    if spawn_detached(cfg.opencodeBin, args, cwd) {
+        ActionResult { ok: true, message: if fork { "forked ${item.author.handle}" } else { "sent to ${item.author.handle}" } }
+    } else {
+        fail_action("could not start opencode")
+    }
+}
+
+pub fn perform_action(cfg: TweedConfig, feed: Feed, request: ActionRequest) -> ActionResult needs { std.sys.Host, std.sys.Process } {
+    let item: FeedItem = match find_item(feed, request.itemId) {
+        .Some(found) => found,
+        .None => return fail_action("unknown feed item: ${request.itemId}"),
+    }
+    if request.action == "open" {
+        return open_in_herdr(cfg, item)
+    }
+    if request.action == "inspect" || request.action == "hold" {
+        return fail_action("${request.action} is handled in the feed")
+    }
+    let text_opt: Option<str> = action_text(request)
+    let text: str = match text_opt {
+        .Some(value) => value,
+        .None => return fail_action("invalid ${request.action} request"),
+    }
+    if item.source == "pi" {
+        if request.action == "fork" {
+            let cwd: str = item.directory ?? ""
+            if cwd.len() == 0u64 || !path_exists(cwd) {
+                return fail_action("session directory is gone: ${cwd}")
+            }
+            let args: Vec<str> = Vec.with_capacity(4u64)
+            args.push("--fork")
+            args.push(item.sessionId.clone())
+            args.push("--print")
+            args.push(text.clone())
+            if spawn_detached(cfg.piBin, args, cwd) {
+                return ActionResult { ok: true, message: "forked ${item.author.handle}" }
+            }
+            return fail_action("could not start pi")
+        }
+        return interact_pi(cfg, item, text)
+    }
+    run_opencode(cfg, item, text, request.action == "fork")
+}

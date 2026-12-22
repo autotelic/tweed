@@ -1,0 +1,469 @@
+namespace tweed
+
+// Session collection from the two local agents:
+// - opencode: read-only sqlite3 queries against opencode.db (JSON output)
+// - pi: pi-intercom session list + the JSONL transcript on disk
+
+fn run_capture(program: str, args: Vec<str>, cwd: str) -> (i32, str, str) needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    for i in 0..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    if cwd.len() > 0u64 {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    try {
+        let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+        let code: i32 = match out.status {
+            std.sys.Exit.Code { code } => code.to_i32(),
+            _ => -1i32,
+        }
+        (code, out.stdout, out.stderr)
+    } catch {
+        std.sys.IoError { kind: _, path: _ } => (-1i32, "", ""),
+    }
+}
+
+fn sqlite_json(db: str, sql: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = Vec.with_capacity(4u64)
+    args.push("-readonly")
+    args.push("-json")
+    args.push(db.clone())
+    args.push(sql.clone())
+    let result: (i32, str, str) = run_capture("/usr/bin/sqlite3", args, "")
+    if result.0 == 0i32 { result.1 } else { "[]" }
+}
+
+fn sql_escape(s: str) -> str {
+    s.replace("'", "''")
+}
+
+@derive(std.Json)
+struct OcRow {
+    id: str,
+    title: Option<str> = .None,
+    directory: Option<str> = .None,
+    model: Option<str> = .None,
+    time_updated: Option<u64> = .None,
+    cost: Option<f64> = .None,
+    tokens_input: Option<u64> = .None,
+    tokens_output: Option<u64> = .None,
+}
+
+@derive(std.Json)
+struct OcDetail {
+    last_text: Option<str> = .None,
+    last_tool: Option<str> = .None,
+    msg_count: Option<u64> = .None,
+    tool_count: Option<u64> = .None,
+}
+
+@derive(std.Json)
+struct OcModelRef {
+    id: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct OcIdRow {
+    id: Option<str> = .None,
+}
+
+fn model_label(raw: Option<str>) -> Option<str> {
+    if raw is .Some(text) {
+        if text.len() == 0u64 {
+            return .None
+        }
+        try {
+            let parsed: OcModelRef = std.json.decode<OcModelRef>(text)?
+            return parsed.id
+        } catch {
+            std.json.Bad { .. } => Option<str>.None,
+        }
+    }
+    .None
+}
+
+fn is_excluded(cfg: TweedConfig, directory: str) -> bool {
+    for i in 0..cfg.excludeDirectories.len() {
+        let dir: str = cfg.excludeDirectories[i]
+        if directory == dir || directory.starts_with("${dir}/") {
+            return true
+        }
+    }
+    false
+}
+
+fn opencode_detail(db: str, id: str) -> OcDetail needs { std.sys.Process } {
+    let sid: str = sql_escape(id)
+    let sql: str = "select coalesce((select json_extract(data,'$.text') from session_part where session_id='${sid}' and type='text' and length(json_extract(data,'$.text'))>20 order by time_created desc limit 1),(select json_extract(data,'$.text') from part where session_id='${sid}' and json_extract(data,'$.type')='text' and length(json_extract(data,'$.text'))>20 order by time_created desc limit 1)) as last_text, coalesce((select json_extract(data,'$.name') from session_part where session_id='${sid}' and type='tool' order by time_created desc limit 1),(select json_extract(data,'$.tool') from part where session_id='${sid}' and json_extract(data,'$.type')='tool' order by time_created desc limit 1)) as last_tool, (select count(*) from session_message where session_id='${sid}') as msg_count, coalesce((select count(*) from session_part where session_id='${sid}' and type='tool'),(select count(*) from part where session_id='${sid}' and json_extract(data,'$.type')='tool')) as tool_count"
+    let raw: str = sqlite_json(db, sql)
+    try {
+        let rows: Vec<OcDetail> = std.json.decode<Vec<OcDetail>>(raw)?
+        if rows.len() > 0u64 { rows[0].clone() } else { OcDetail {} }
+    } catch {
+        std.json.Bad { .. } => OcDetail {},
+    }
+}
+
+fn opencode_children(db: str, id: str, cutoff: u64) -> Option<QuotedSession> needs { std.sys.Process, std.sys.Clock } {
+    let sid: str = sql_escape(id)
+    let sql: str = "select id, title, directory, model, time_updated, cost, tokens_input, tokens_output from session_v2 where parent_id='${sid}' and time_updated >= ${cutoff} and (time_archived is null or time_archived = 0) order by time_updated desc limit 1"
+    let raw: str = sqlite_json(db, sql)
+    let children: Vec<OcRow> = try { std.json.decode<Vec<OcRow>>(raw)? } catch { std.json.Bad { .. } => Vec.with_capacity(0u64) }
+    if children.len() == 0u64 {
+        return .None
+    }
+    let child: OcRow = children[0]
+    let detail: OcDetail = opencode_detail(db, child.id)
+    let child_text: str = detail.last_text ?? ""
+    let child_title: str = child.title ?? "Untitled sub-session"
+    let child_session: Session = Session {
+        key: "opencode:${child.id}",
+        source: "opencode",
+        id: child.id.clone(),
+        title: child_title.trim().clone(),
+        directory: (child.directory ?? "").clone(),
+        state: if now_ms() - (child.time_updated ?? 0u64) < 120000u64 { "working" } else { "idle" },
+        model: model_label(child.model),
+        updatedAt: child.time_updated ?? 0u64,
+        lastText: child_text.clone(),
+        lastTool: detail.last_tool,
+        recent: Vec.with_capacity(0u64),
+        tokens: (child.tokens_input ?? 0u64) + (child.tokens_output ?? 0u64),
+        cost: child.cost ?? 0.0f64,
+    }
+    let call_sql: str = "select coalesce(call_id, message_id) as id from session_part where session_id='${sid}' and type='tool' and json_extract(data,'$.name')='subagent' and json_extract(data,'$.state.metadata.sessionID')='${sql_escape(child.id)}' order by time_created desc limit 1"
+    let call_raw: str = sqlite_json(db, call_sql)
+    let calls: Vec<OcIdRow> = try { std.json.decode<Vec<OcIdRow>>(call_raw)? } catch { std.json.Bad { .. } => Vec.with_capacity(0u64) }
+    let evidence: Option<str> = .None
+    let relation: str = "child_of"
+    if calls.len() > 0u64 && calls[0].id is .Some(call_id) && call_id.len() > 0u64 {
+        evidence = .Some(call_id.clone())
+        relation = "delegated_to"
+    }
+    let text: str = clamp(if child_text.len() > 0u64 { child_text } else { child_title.clone() }, 220u64)
+    .Some(QuotedSession {
+        relation,
+        sessionKey: child_session.key.clone(),
+        source: "opencode",
+        sessionId: child_session.id.clone(),
+        directory: if child_session.directory.len() > 0u64 { .Some(child_session.directory.clone()) } else { .None },
+        author: author_for(child_session),
+        status: child_session.state.clone(),
+        text,
+        timestamp: child_session.updatedAt,
+        available: true,
+        evidenceId: evidence,
+    })
+}
+
+fn collect_opencode(cfg: TweedConfig, now: u64) -> Vec<Session> needs { std.sys.Process, std.sys.Host, std.sys.Clock } {
+    let exists: bool = try { std.sys.Fs.exists(cfg.opencodeDb)? } catch { std.sys.IoError { kind: _, path: _ } => false }
+    if !exists {
+        return Vec.with_capacity(0u64)
+    }
+    let cutoff: u64 = now - cfg.lookbackHours * 3600000u64
+    let limit: u64 = cfg.maxSessions * 3u64
+    let sql: str = "select id, title, directory, model, time_updated, cost, tokens_input, tokens_output from session_v2 where time_updated >= ${cutoff} and parent_id is null and (time_archived is null or time_archived = 0) order by time_updated desc limit ${limit}"
+    let raw: str = sqlite_json(cfg.opencodeDb, sql)
+    let rows: Vec<OcRow> = try { std.json.decode<Vec<OcRow>>(raw)? } catch { std.json.Bad { .. } => Vec.with_capacity(0u64) }
+    let out: Vec<Session> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        let row: OcRow = rows[i].clone()
+        let directory: str = (row.directory ?? "").clone()
+        if is_excluded(cfg, directory) {
+            continue
+        }
+        let detail: OcDetail = opencode_detail(cfg.opencodeDb, row.id)
+        let text: str = (detail.last_text ?? "").clone()
+        let title: str = (row.title ?? "Untitled session").clone()
+        let session: Session = Session {
+            key: "opencode:${row.id}",
+            source: "opencode",
+            id: row.id.clone(),
+            title: title.trim().clone(),
+            directory,
+            state: if now - (row.time_updated ?? 0u64) < 120000u64 { "working" } else { "idle" },
+            model: model_label(row.model),
+            updatedAt: row.time_updated ?? 0u64,
+            lastText: text.clone(),
+            lastTool: detail.last_tool,
+            recent: Vec.with_capacity(0u64),
+            messageCount: detail.msg_count ?? 0u64,
+            toolCount: detail.tool_count ?? 0u64,
+            tokens: (row.tokens_input ?? 0u64) + (row.tokens_output ?? 0u64),
+            cost: row.cost ?? 0.0f64,
+        }
+        if text.len() > 0u64 {
+            session.recent.push(Turn { role: "assistant", text: text })
+        }
+        let child: Option<QuotedSession> = opencode_children(cfg.opencodeDb, row.id, cutoff)
+        session.quoted = child
+        out.push(session)
+    }
+    out
+}
+
+fn normalize_state(raw: str) -> str {
+    if raw == "working" || raw == "thinking" || raw == "running" { "working" }
+    else if raw == "blocked" || raw == "waiting" || raw == "needs-input" { "blocked" }
+    else if raw == "idle" || raw == "done" { "idle" }
+    else { "unknown" }
+}
+
+@derive(std.Json)
+struct PiPart {
+    type: str,
+    text: Option<str> = .None,
+    name: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct PiMessage {
+    role: str,
+    content: Vec<PiPart>,
+}
+
+@derive(std.Json)
+struct PiRow {
+    type: str,
+    timestamp: Option<str> = .None,
+    cwd: Option<str> = .None,
+    message: Option<PiMessage> = .None,
+}
+
+struct PiParsed {
+    title: str = "",
+    lastText: str = "",
+    lastTool: Option<str> = .None,
+    updatedAt: u64 = 0u64,
+    messageCount: u64 = 0u64,
+    toolCount: u64 = 0u64,
+    directory: str = "",
+}
+
+fn parse_timestamp(ts: str) -> u64 {
+    try {
+        let t: std.time.Timestamp = std.time.parse_rfc3339(ts)?
+        if t.ns > 0i64 { (t.ns / 1000000i64).to_u64() } else { 0u64 }
+    } catch {
+        std.Malformed { at: _ } => 0u64,
+    }
+}
+
+fn parse_pi_transcript(path: str) -> PiParsed needs { std.sys.Fs } {
+    let parsed: PiParsed = PiParsed {}
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let lines: Vec<str> = raw.lines()
+    for i in 0..lines.len() {
+        let line: str = lines[i].trim()
+        if line.len() == 0u64 {
+            continue
+        }
+        let row: PiRow = try { std.json.decode<PiRow>(line)? } catch { std.json.Bad { .. } => continue }
+        if row.type == "session" {
+            if row.cwd is .Some(cwd) {
+                parsed.directory = cwd
+            }
+            if row.timestamp is .Some(ts) {
+                let ms: u64 = parse_timestamp(ts)
+                if ms > 0u64 { parsed.updatedAt = ms }
+            }
+        } else if row.type == "message" && row.message is .Some(msg) {
+            parsed.messageCount += 1u64
+            if row.timestamp is .Some(ts) {
+                let ms: u64 = parse_timestamp(ts)
+                if ms > 0u64 { parsed.updatedAt = ms }
+            }
+            let content: Vec<PiPart> = msg.content
+            if msg.role == "user" && parsed.title.len() == 0u64 {
+                for j in 0..content.len() {
+                    if content[j].type == "text" && content[j].text is .Some(text) {
+                        let t: str = text.trim().clone()
+                        if t.len() > 0u64 {
+                            parsed.title = t.clone()
+                            break
+                        }
+                    }
+                }
+            }
+            if msg.role == "assistant" {
+                for j in 0..content.len() {
+                    if content[j].type == "toolCall" {
+                        parsed.toolCount += 1u64
+                        if content[j].name is .Some(name) {
+                            parsed.lastTool = .Some(name.clone())
+                        }
+                    }
+                    if content[j].type == "text" && content[j].text is .Some(text) {
+                        let t: str = text.trim().clone()
+                        if t.len() > 0u64 {
+                            parsed.lastText = t.clone()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    parsed
+}
+
+fn find_pi_file(cfg: TweedConfig, short_id: str) -> Option<str> needs { std.sys.Process } {
+    let args: Vec<str> = Vec.with_capacity(8u64)
+    args.push(cfg.piSessionsDir.clone())
+    args.push("-type")
+    args.push("f")
+    args.push("-name")
+    args.push("*_${short_id}-*.jsonl")
+    args.push("-print")
+    args.push("-quit")
+    let result: (i32, str, str) = run_capture("/usr/bin/find", args, "")
+    if result.0 != 0i32 {
+        return .None
+    }
+    let lines: Vec<str> = result.1.lines()
+    for i in 0..lines.len() {
+        let line: str = lines[i].trim().clone()
+        if line.len() > 0u64 {
+            return .Some(line)
+        }
+    }
+    .None
+}
+
+fn collect_pi(cfg: TweedConfig, now: u64) -> Vec<Session> needs { std.sys.Process, std.sys.Host } {
+    let exists: bool = try { std.sys.Fs.exists(cfg.piIntercomCli)? } catch { std.sys.IoError { kind: _, path: _ } => false }
+    if !exists {
+        return Vec.with_capacity(0u64)
+    }
+    let args: Vec<str> = Vec.with_capacity(2u64)
+    args.push(cfg.piIntercomCli.clone())
+    args.push("list")
+    let result: (i32, str, str) = run_capture(cfg.nodeBin, args, "")
+    if result.0 != 0i32 {
+        return Vec.with_capacity(0u64)
+    }
+    let cutoff: u64 = now - cfg.lookbackHours * 3600000u64
+    let out: Vec<Session> = Vec.with_capacity(8u64)
+    let lines: Vec<str> = result.1.lines()
+    for i in 0..lines.len() {
+        let line: str = lines[i].trim().clone()
+        if line.len() == 0u64 { continue }
+        let parts: Vec<str> = line.split("\t")
+        if parts.len() < 4u64 { continue }
+        let id: str = parts[0].trim().clone()
+        let short_id: str = parts[1].trim().clone()
+        let model: str = parts[2].trim().clone()
+        let state: str = normalize_state(parts[3].trim().clone())
+        let directory: str = if parts.len() > 4u64 { parts[4].trim().clone() } else { "" }
+        if id.len() == 0u64 || short_id.len() == 0u64 { continue }
+        let file: Option<str> = find_pi_file(cfg, short_id)
+        let parsed: PiParsed = if file is .Some(path) { parse_pi_transcript(path) } else { PiParsed {} }
+        let dir: str = if directory.len() > 0u64 { directory } else { parsed.directory.clone() }
+        if is_excluded(cfg, dir) { continue }
+        let updated: u64 = if parsed.updatedAt > 0u64 { parsed.updatedAt } else { now }
+        if updated < cutoff { continue }
+        let title: str = if parsed.title.len() > 0u64 {
+            let t: str = parsed.title.trim().clone()
+            if t.len() <= 120u64 && !t.starts_with("http://") && !t.starts_with("https://") { t } else { basename_of(dir) }
+        } else {
+            basename_of(dir)
+        }
+        let clean_title: str = if title.len() > 0u64 { title } else { "Untitled session" }
+        let session: Session = Session {
+            key: "pi:${short_id}",
+            source: "pi",
+            id,
+            title: clean_title[0u64..(if clean_title.len() > 160u64 { clean_title.floor_char_boundary(160u64) } else { clean_title.len() })].clone(),
+            directory: dir,
+            state,
+            model: if model.len() > 0u64 { .Some(model) } else { .None },
+            updatedAt: updated,
+            lastText: parsed.lastText.clone(),
+            lastTool: parsed.lastTool,
+            recent: Vec.with_capacity(1u64),
+            messageCount: parsed.messageCount,
+            toolCount: parsed.toolCount,
+        }
+        if parsed.lastText.len() > 0u64 {
+            session.recent.push(Turn { role: "assistant", text: parsed.lastText })
+        }
+        out.push(session)
+    }
+    out
+}
+
+fn is_junk(session: Session) -> bool {
+    let dir: str = session.directory
+    if dir.starts_with("/tmp") || dir.starts_with("/private/tmp") {
+        return true
+    }
+    if dir.contains("/blood-proof") || dir.contains("/bench") || dir.contains("/fixtures") || dir.contains("/sandbox") || dir.contains("/playground") || dir.contains("/testdata") {
+        return true
+    }
+    let low_title: str = lowercase_ascii(session.title)
+    let bad_titles: [str; 6] = ["bash command", "find token", "test", "bench", "fixture", "untitled"]
+    for i in 0..bad_titles.len() {
+        if low_title.starts_with(bad_titles[i]) {
+            return true
+        }
+    }
+    if session.lastText.contains("TOKEN_BLOOD") || session.lastText.contains("blood-proof") {
+        return true
+    }
+    if session.messageCount > 0u64 && session.messageCount < 3u64 {
+        return true
+    }
+    false
+}
+
+pub struct Collected {
+    pub sessions: Vec<Session>,
+    pub warnings: Vec<str>,
+}
+
+pub fn collect_sessions(cfg: TweedConfig, now: u64) -> Collected needs { std.sys.Process, std.sys.Host, std.sys.Clock } {
+    let pi: Vec<Session> = collect_pi(cfg, now)
+    let opencode: Vec<Session> = collect_opencode(cfg, now)
+    let warnings: Vec<str> = Vec.with_capacity(4u64)
+    if pi.len() == 0u64 { warnings.push("pi: no connected sessions") }
+    if opencode.len() == 0u64 { warnings.push("opencode: no recent sessions") }
+    let merged: Vec<Session> = Vec.with_capacity(pi.len() + opencode.len())
+    let seen: std.Set<str> = std.Set.new()
+    for i in 0..pi.len() {
+        if !seen.contains(pi[i].key.clone()) {
+            seen.insert(pi[i].key.clone())
+            merged.push(pi[i].clone())
+        }
+    }
+    for i in 0..opencode.len() {
+        if !seen.contains(opencode[i].key.clone()) {
+            seen.insert(opencode[i].key.clone())
+            merged.push(opencode[i].clone())
+        }
+    }
+    let real: Vec<Session> = Vec.with_capacity(merged.len())
+    for i in 0..merged.len() {
+        if !is_junk(merged[i]) {
+            let s: Session = merged[i].clone()
+            s.handoff = .Some(detect_handoff(s))
+            real.push(s)
+        }
+    }
+    if real.len() < merged.len() {
+        warnings.push("filtered ${merged.len() - real.len()} test sessions")
+    }
+    // Handoff priority first, then recency.
+    real.sort_by(|a: Session, b: Session| -> std.Ordering {
+        let ra: u64 = handoff_rank(a.handoff ?? "progress")
+        let rb: u64 = handoff_rank(b.handoff ?? "progress")
+        let by_rank = rb.cmp(ra)
+        if by_rank == .Equal { b.updatedAt.cmp(a.updatedAt) } else { by_rank }
+    })
+    let sessions: Vec<Session> = Vec.with_capacity(if real.len() > cfg.maxSessions { cfg.maxSessions } else { real.len() })
+    for i in 0..real.len() {
+        if i >= cfg.maxSessions { break }
+        sessions.push(real[i].clone())
+    }
+    Collected { sessions, warnings }
+}

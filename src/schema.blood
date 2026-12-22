@@ -1,0 +1,145 @@
+namespace tweed
+
+// Wire shapes shared with the Chrome extension. JSON field names are camelCase
+// to match the feed contract; optional fields decode from null/missing.
+
+@derive(std.Json)
+pub struct Author {
+    name: str,
+    handle: str,
+    hue: u64,
+}
+
+@derive(std.Json)
+pub struct Metrics {
+    model: Option<str> = .None,
+    tokens: Option<u64> = .None,
+    cost: Option<f64> = .None,
+    tool: Option<str> = .None,
+    messages: Option<u64> = .None,
+    tools: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct FeedDetail {
+    title: str,
+    lastText: str,
+    lastTool: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Quote {
+    label: str,
+    text: str,
+}
+
+@derive(std.Json)
+pub struct QuotedSession {
+    relation: str,
+    sessionKey: str,
+    source: str,
+    sessionId: str,
+    directory: Option<str> = .None,
+    author: Author,
+    status: str,
+    text: str,
+    timestamp: u64,
+    available: bool,
+    evidenceId: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct FeedItem {
+    id: str,
+    sessionKey: str,
+    source: str,
+    sessionId: str,
+    directory: Option<str> = .None,
+    author: Author,
+    timestamp: u64,
+    text: str,
+    spark: Option<str> = .None,
+    detail: Option<FeedDetail> = .None,
+    quote: Option<Quote> = .None,
+    quoted: Option<QuotedSession> = .None,
+    status: str,
+    metrics: Metrics,
+    actions: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct Feed {
+    version: u64,
+    generatedAt: u64,
+    model: str,
+    itemCount: u64,
+    items: Vec<FeedItem>,
+    warnings: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct ActionRequest {
+    itemId: str,
+    action: str,
+    text: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ActionResult {
+    ok: bool,
+    message: str,
+}
+
+@derive(std.Json)
+pub struct ErrorBody {
+    ok: bool,
+    message: str,
+}
+
+@derive(std.Json)
+pub struct CollectBody {
+    tweets: Vec<std.json.Value>,
+}
+
+@derive(std.Json)
+pub struct TweetInput {
+    handle: str,
+    text: str,
+    time: str,
+}
+
+pub struct Turn {
+    pub role: str,
+    pub text: str,
+}
+
+pub struct Session {
+    pub key: str,
+    pub source: str,
+    pub id: str,
+    pub title: str,
+    pub directory: str,
+    pub state: str,
+    pub model: Option<str> = .None,
+    pub updatedAt: u64,
+    pub lastText: str,
+    pub lastTool: Option<str> = .None,
+    pub recent: Vec<Turn>,
+    pub messageCount: u64 = 0u64,
+    pub toolCount: u64 = 0u64,
+    pub tokens: u64 = 0u64,
+    pub cost: f64 = 0.0f64,
+    pub quoted: Option<QuotedSession> = .None,
+    pub handoff: Option<str> = .None,
+}
+
+pub fn row_actions() -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(6u64)
+    out.push("prompt")
+    out.push("continue")
+    out.push("approve")
+    out.push("open")
+    out.push("hold")
+    out.push("fork")
+    out
+}
