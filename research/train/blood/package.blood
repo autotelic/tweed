@@ -1,0 +1,6 @@
+Package {
+    name: "tweed_train"
+    version: "0.1.0"
+    entry: "tweed_train.main"
+    ffi: Ffi { symbols: ["*"] }
+}
