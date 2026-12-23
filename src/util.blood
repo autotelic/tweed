@@ -22,12 +22,10 @@ pub fn sha256_hex(input: str) -> str {
 }
 
 fn hex_value(b: u8) -> u64 {
-    if b >= 48u8 && b <= 57u8 {
-        (b - 48u8).to_u64()
-    } else if b >= 97u8 && b <= 102u8 {
-        (b - 87u8).to_u64()
-    } else {
-        0u64
+    match b {
+        x if x >= 48u8 && x <= 57u8 => (x - 48u8).to_u64(),
+        x if x >= 97u8 && x <= 102u8 => (x - 87u8).to_u64(),
+        _ => 0u64,
     }
 }
 
@@ -100,26 +98,48 @@ fn contains_word(text: str, word: str) -> bool {
     if n == 0u64 || tb.len() < n {
         return false
     }
-    let i: u64 = 0u64
-    while i + n <= tb.len() {
-        let same: bool = true
-        for j in 0..n {
+    for i in 0..=tb.len() - n {
+        let same: bool = for j in 0..n {
             if tb[i + j] != wb[j] {
-                same = false
-                break
+                break false
             }
+        } else {
+            true
         }
-        if same {
-            let before_ok: bool = i == 0u64 || !is_alnum(tb[i - 1u64])
-            let after_ok: bool = i + n >= tb.len() || !is_alnum(tb[i + n])
-            if before_ok && after_ok {
-                return true
-            }
+        if !same {
+            continue
         }
-        i += 1u64
+        let before_ok: bool = i == 0u64 || !is_alnum(tb[i - 1u64])
+        let after_ok: bool = i + n >= tb.len() || !is_alnum(tb[i + n])
+        if before_ok && after_ok {
+            return true
+        }
     }
     false
 }
+
+const TOPIC_NOUNS: [str; 35] = [
+    "rule", "loop", "factory", "bench", "token", "schema", "split", "review",
+    "merge", "branch", "repo", "server", "daemon", "worker", "lock", "poller",
+    "prompt", "harness", "agent", "session", "model", "cache", "table", "column",
+    "migration", "endpoint", "preview", "link", "post", "page", "site", "tui",
+    "desktop", "mobile", "blood",
+]
+const STOPWORDS: [str; 14] = [
+    "the", "and", "that", "this", "with", "from", "have", "were", "will", "would",
+    "could", "should", "there", "their",
+]
+const ADJECTIVES: [str; 22] = [
+    "feral", "haunted", "sleepy", "petty", "cosmic", "soggy", "lawful", "cursed",
+    "gentle", "rogue", "damp", "blazing", "tidy", "brave", "unhinged", "polite",
+    "anxious", "smug", "lucid", "nimble", "salty", "stoic",
+]
+const NOUNS: [str; 22] = [
+    "gremlin", "custodian", "intern", "wizard", "raccoon", "goblin", "moth",
+    "badger", "cryptid", "clerk", "oracle", "menace", "pigeon", "ferret",
+    "swamp", "ghost", "accountant", "gardener", "mechanic", "archivist",
+    "possum", "heron",
+]
 
 fn project_word(session: Session) -> str {
     let dir: str = session.directory
@@ -134,21 +154,26 @@ fn project_word(session: Session) -> str {
         let b: u8 = low.byte(i)
         if is_alnum(b) {
             cur.push_byte(b)
-        } else if cur.len() > 0u64 {
-            let tok: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move cur))
-            if tok.len() >= 2u64 && tok != "worktrees" && tok != "herdr" {
-                let all_digits: bool = true
-                for j in 0..tok.len() {
-                    if tok.byte(j) < 48u8 || tok.byte(j) > 57u8 {
-                        all_digits = false
-                    }
-                }
-                if !all_digits {
-                    tokens.push(tok)
-                }
-            }
-            cur = std.bytes.Bytes.with_capacity(32u64)
+            continue
         }
+        if cur.len() == 0u64 {
+            continue
+        }
+        let tok: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move cur))
+        if tok.len() >= 2u64 && tok != "worktrees" && tok != "herdr" {
+            let all_digits: bool = for j in 0..tok.len() {
+                let d: u8 = tok.byte(j)
+                if d < 48u8 || d > 57u8 {
+                    break false
+                }
+            } else {
+                true
+            }
+            if !all_digits {
+                tokens.push(tok)
+            }
+        }
+        cur = std.bytes.Bytes.with_capacity(32u64)
     }
     if cur.len() > 0u64 {
         let tok: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move cur))
@@ -170,71 +195,48 @@ fn project_word(session: Session) -> str {
 
 fn topic_word(session: Session) -> str {
     let combined: str = lowercase_ascii("${session.title} ${session.lastText}")
-    let nouns: [str; 35] = [
-        "rule", "loop", "factory", "bench", "token", "schema", "split", "review",
-        "merge", "branch", "repo", "server", "daemon", "worker", "lock", "poller",
-        "prompt", "harness", "agent", "session", "model", "cache", "table", "column",
-        "migration", "endpoint", "preview", "link", "post", "page", "site", "tui",
-        "desktop", "mobile", "blood",
-    ]
-    for i in 0..nouns.len() {
-        if contains_word(combined, nouns[i]) {
-            return nouns[i].clone()
+    for noun in TOPIC_NOUNS {
+        if contains_word(combined, noun) {
+            return noun.clone()
         }
     }
-    let stops: [str; 14] = [
-        "the", "and", "that", "this", "with", "from", "have", "were", "will", "would",
-        "could", "should", "there", "their",
-    ]
     let best: str = ""
     let cur: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
     for i in 0..combined.len() {
         let b: u8 = combined.byte(i)
         if is_alpha(b) || b == 39u8 || b == 45u8 {
             cur.push_byte(b)
-        } else if cur.len() >= 5u64 {
+            continue
+        }
+        if cur.len() >= 5u64 {
             let tok: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move cur))
-            let stop: bool = false
-            for j in 0..stops.len() {
-                if tok == stops[j] {
-                    stop = true
+            let stop: bool = for word in STOPWORDS {
+                if tok == word {
+                    break true
                 }
+            } else {
+                false
             }
             if !stop && tok.len() > 0u64 {
                 best = tok
                 break
             }
-            cur = std.bytes.Bytes.with_capacity(32u64)
-        } else {
-            cur = std.bytes.Bytes.with_capacity(32u64)
         }
+        cur = std.bytes.Bytes.with_capacity(32u64)
     }
     best
 }
 
 pub fn author_for(session: Session) -> Author {
-    let adjectives: [str; 22] = [
-        "feral", "haunted", "sleepy", "petty", "cosmic", "soggy", "lawful", "cursed",
-        "gentle", "rogue", "damp", "blazing", "tidy", "brave", "unhinged", "polite",
-        "anxious", "smug", "lucid", "nimble", "salty", "stoic",
-    ]
-    let nouns: [str; 22] = [
-        "gremlin", "custodian", "intern", "wizard", "raccoon", "goblin", "moth",
-        "badger", "cryptid", "clerk", "oracle", "menace", "pigeon", "ferret",
-        "swamp", "ghost", "accountant", "gardener", "mechanic", "archivist",
-        "possum", "heron",
-    ]
     let digest: str = sha256_hex(session.key)
-    let adjective: str = adjectives[parse_hex_prefix(digest, 2u64) % 22u64]
-    let noun: str = nouns[parse_hex_prefix(digest[2u64..4u64], 2u64) % 22u64]
+    let adjective: str = ADJECTIVES[parse_hex_prefix(digest, 2u64) % 22u64]
+    let noun: str = NOUNS[parse_hex_prefix(digest[2u64..4u64], 2u64) % 22u64]
     let project: str = project_word(session)
     let topic: str = topic_word(session)
-    let named: str = if project.len() > 0u64 && topic.len() > 0u64 && topic != project {
-        "${title_case(project)} ${title_case(topic)}"
-    } else if project.len() > 0u64 {
-        "${title_case(project)} ${title_case(noun)}"
-    } else {
-        "${title_case(adjective)} ${title_case(noun)}"
+    let named: str = match (project.len() > 0u64, topic.len() > 0u64 && topic != project) {
+        (true, true) => "${title_case(project)} ${title_case(topic)}",
+        (true, false) => "${title_case(project)} ${title_case(noun)}",
+        _ => "${title_case(adjective)} ${title_case(noun)}",
     }
     Author {
         name: named,
@@ -279,14 +281,11 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } {
 
 pub fn time_ago(ts: u64, now: u64) -> str {
     let seconds: u64 = if now > ts { (now - ts) / 1000u64 } else { 0u64 }
-    if seconds < 60u64 {
-        "${seconds}s"
-    } else if seconds < 3600u64 {
-        "${seconds / 60u64}m"
-    } else if seconds < 86400u64 {
-        "${seconds / 3600u64}h"
-    } else {
-        "${seconds / 86400u64}d"
+    match seconds {
+        s if s < 60u64 => "${s}s",
+        s if s < 3600u64 => "${s / 60u64}m",
+        s if s < 86400u64 => "${s / 3600u64}h",
+        s => "${s / 86400u64}d",
     }
 }
 

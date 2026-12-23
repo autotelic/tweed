@@ -205,10 +205,12 @@ fn collect_opencode(cfg: TweedConfig, now: u64) -> Vec<Session> needs { std.sys.
 }
 
 fn normalize_state(raw: str) -> str {
-    if raw == "working" || raw == "thinking" || raw == "running" { "working" }
-    else if raw == "blocked" || raw == "waiting" || raw == "needs-input" { "blocked" }
-    else if raw == "idle" || raw == "done" { "idle" }
-    else { "unknown" }
+    match raw {
+        "working" | "thinking" | "running" => "working",
+        "blocked" | "waiting" | "needs-input" => "blocked",
+        "idle" | "done" => "idle",
+        _ => "unknown",
+    }
 }
 
 @derive(std.Json)
@@ -261,48 +263,59 @@ fn parse_pi_transcript(path: str) -> PiParsed needs { std.sys.Fs } {
             continue
         }
         let row: PiRow = try { std.json.decode<PiRow>(line)? } catch { std.json.Bad { .. } => continue }
-        if row.type == "session" {
-            if row.cwd is .Some(cwd) {
-                parsed.directory = cwd
-            }
-            if row.timestamp is .Some(ts) {
-                let ms: u64 = parse_timestamp(ts)
-                if ms > 0u64 { parsed.updatedAt = ms }
-            }
-        } else if row.type == "message" && row.message is .Some(msg) {
-            parsed.messageCount += 1u64
-            if row.timestamp is .Some(ts) {
-                let ms: u64 = parse_timestamp(ts)
-                if ms > 0u64 { parsed.updatedAt = ms }
-            }
-            let content: Vec<PiPart> = msg.content
-            if msg.role == "user" && parsed.title.len() == 0u64 {
-                for j in 0..content.len() {
-                    if content[j].type == "text" && content[j].text is .Some(text) {
-                        let t: str = text.trim().clone()
-                        if t.len() > 0u64 {
-                            parsed.title = t.clone()
-                            break
+        match row.type {
+            "session" => {
+                if row.cwd is .Some(cwd) {
+                    parsed.directory = cwd
+                }
+                if row.timestamp is .Some(ts) {
+                    let ms: u64 = parse_timestamp(ts)
+                    if ms > 0u64 { parsed.updatedAt = ms }
+                }
+            },
+            "message" => {
+                if row.message is .Some(msg) {
+                    parsed.messageCount += 1u64
+                    if row.timestamp is .Some(ts) {
+                        let ms: u64 = parse_timestamp(ts)
+                        if ms > 0u64 { parsed.updatedAt = ms }
+                    }
+                    let content: Vec<PiPart> = msg.content
+                    if msg.role == "user" && parsed.title.len() == 0u64 {
+                        for part in content {
+                            if part.type == "text" && part.text is .Some(text) {
+                                let t: str = text.trim().clone()
+                                if t.len() > 0u64 {
+                                    parsed.title = t.clone()
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if msg.role == "assistant" {
+                        for part in content {
+                            match part.type {
+                                "toolCall" => {
+                                    parsed.toolCount += 1u64
+                                    if part.name is .Some(name) {
+                                        parsed.lastTool = .Some(name.clone())
+                                    }
+                                },
+                                "text" => {
+                                    if part.text is .Some(text) {
+                                        let t: str = text.trim().clone()
+                                        if t.len() > 0u64 {
+                                            parsed.lastText = t.clone()
+                                        }
+                                    }
+                                },
+                                _ => (),
+                            }
                         }
                     }
                 }
-            }
-            if msg.role == "assistant" {
-                for j in 0..content.len() {
-                    if content[j].type == "toolCall" {
-                        parsed.toolCount += 1u64
-                        if content[j].name is .Some(name) {
-                            parsed.lastTool = .Some(name.clone())
-                        }
-                    }
-                    if content[j].type == "text" && content[j].text is .Some(text) {
-                        let t: str = text.trim().clone()
-                        if t.len() > 0u64 {
-                            parsed.lastText = t.clone()
-                        }
-                    }
-                }
-            }
+            },
+            _ => (),
         }
     }
     parsed
@@ -455,8 +468,8 @@ pub fn collect_sessions(cfg: TweedConfig, now: u64) -> Collected needs { std.sys
     }
     // Handoff priority first, then recency.
     real.sort_by(|a: Session, b: Session| -> std.Ordering {
-        let ra: u64 = handoff_rank(a.handoff ?? "progress")
-        let rb: u64 = handoff_rank(b.handoff ?? "progress")
+        let ra: u64 = handoff_rank(a.handoff ?? .Progress)
+        let rb: u64 = handoff_rank(b.handoff ?? .Progress)
         let by_rank = rb.cmp(ra)
         if by_rank == .Equal { b.updatedAt.cmp(a.updatedAt) } else { by_rank }
     })

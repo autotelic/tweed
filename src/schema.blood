@@ -130,7 +130,7 @@ pub struct Session {
     pub tokens: u64 = 0u64,
     pub cost: f64 = 0.0f64,
     pub quoted: Option<QuotedSession> = .None,
-    pub handoff: Option<str> = .None,
+    pub handoff: Option<HandoffKind> = .None,
 }
 
 pub fn row_actions() -> Vec<str> {

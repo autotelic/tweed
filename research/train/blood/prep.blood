@@ -70,6 +70,19 @@ fn is_url_at(b: [u8], at: u64) -> bool {
     match_at(b, at, "http://") || match_at(b, at, "https://")
 }
 
+@derive(Copy, Eq)
+enum TokenKind { Url, Handle, Word, NonAscii, Other }
+
+fn token_kind(b: [u8], i: u64, c: u8) -> TokenKind {
+    match c {
+        _ if is_url_at(b, i) => .Url,
+        64u8 | 35u8 if i + 1u64 < b.len() && is_word_byte(b[i + 1u64]) => .Handle,
+        c if is_word_byte(c) => .Word,
+        c if c >= 128u8 => .NonAscii,
+        _ => .Other,
+    }
+}
+
 pub fn tokenize_line(text: str) -> Vec<str> {
     let b: [u8] = text
     let out: Vec<str> = Vec.with_capacity(48u64)
@@ -81,38 +94,45 @@ pub fn tokenize_line(text: str) -> Vec<str> {
             continue
         }
         let start: u64 = i
-        if is_url_at(b, i) {
-            i += 4u64
-            while i < b.len() && !is_space_byte(b[i]) {
-                i += 1u64
-            }
-        } else if (c == 64u8 || c == 35u8) && i + 1u64 < b.len() && is_word_byte(b[i + 1u64]) {
-            i += 2u64
-            while i < b.len() && is_word_byte(b[i]) {
-                i += 1u64
-            }
-        } else if is_word_byte(c) {
-            i += 1u64
-            while i < b.len() {
-                if is_word_byte(b[i]) {
+        match token_kind(b, i, c) {
+            .Url => {
+                i += 4u64
+                while i < b.len() && !is_space_byte(b[i]) {
                     i += 1u64
-                } else if (b[i] == 46u8 || b[i] == 45u8)
-                    && i + 1u64 < b.len()
-                    && is_word_byte(b[i + 1u64])
-                {
+                }
+            },
+            .Handle => {
+                i += 2u64
+                while i < b.len() && is_word_byte(b[i]) {
                     i += 1u64
-                } else {
+                }
+            },
+            .Word => {
+                i += 1u64
+                while i < b.len() {
+                    if is_word_byte(b[i]) {
+                        i += 1u64
+                        continue
+                    }
+                    if (b[i] == 46u8 || b[i] == 45u8) && i + 1u64 < b.len() && is_word_byte(b[i + 1u64]) {
+                        i += 1u64
+                        continue
+                    }
                     break
                 }
-            }
-        } else if c >= 128u8 {
-            let n: u64 = if c < 224u8 { 2u64 } else if c < 240u8 { 3u64 } else { 4u64 }
-            i += n
-            if i > b.len() {
-                i = b.len()
-            }
-        } else {
-            i += 1u64
+            },
+            .NonAscii => {
+                let n: u64 = match c {
+                    x if x < 224u8 => 2u64,
+                    x if x < 240u8 => 3u64,
+                    _ => 4u64,
+                }
+                i += n
+                if i > b.len() {
+                    i = b.len()
+                }
+            },
+            .Other => i += 1u64,
         }
         out.push(text[start..i].clone())
     }

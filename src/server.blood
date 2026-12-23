@@ -49,19 +49,17 @@ fn find_sub(b: [u8], needle: [u8]) -> Option<u64> {
     if n == 0u64 || b.len() < n {
         return .None
     }
-    let i: u64 = 0u64
-    while i + n <= b.len() {
-        let ok: bool = true
-        for j in 0..n {
+    for i in 0..=b.len() - n {
+        let ok: bool = for j in 0..n {
             if b[i + j] != needle[j] {
-                ok = false
-                break
+                break false
             }
+        } else {
+            true
         }
         if ok {
             return .Some(i)
         }
-        i += 1u64
     }
     .None
 }
@@ -154,11 +152,14 @@ fn send_all(client: std.os.Fd, text: str) -> () needs { std.os.Libc } fails { st
 }
 
 fn respond(client: std.os.Fd, status: u64, body: str, content_type: str) needs { std.os.Libc } {
-    let reason: str = if status == 200u64 { "OK" }
-        else if status == 204u64 { "No Content" }
-        else if status == 400u64 { "Bad Request" }
-        else if status == 404u64 { "Not Found" }
-        else { "Internal Server Error" }
+    let reason: str = match status {
+        200u64 => "OK",
+        204u64 => "No Content",
+        400u64 => "Bad Request",
+        404u64 => "Not Found",
+        500u64 => "Internal Server Error",
+        _ => "Unknown",
+    }
     let header: str = "HTTP/1.1 ${status} ${reason}\r\nContent-Type: ${content_type}\r\nContent-Length: ${body.len}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n"
     send_all(client, header) ?? ()
     if body.len() > 0u64 {
@@ -180,136 +181,171 @@ fn regenerate(cfg: TweedConfig) -> (Option<Feed>, Option<str>) needs { std.sys.H
     }
 }
 
-fn handle_client(cfg: TweedConfig, client: std.os.Fd) needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock } {
-    let req_opt: Option<HttpReq> = read_request(client)
-    if req_opt is .None {
-        respond_json(client, 400u64, "{\"ok\":false,\"message\":\"bad request\"}")
-        return ()
+@derive(Copy)
+enum Route {
+    Health,
+    Feed,
+    Generate,
+    Action,
+    Collect,
+    Root,
+    NotFound,
+}
+
+fn route_of(method: str, path: str) -> Route {
+    match path {
+        "/api/health" => .Health,
+        "/api/feed" if method == "GET" => .Feed,
+        "/api/generate" if method == "POST" => .Generate,
+        "/api/action" if method == "POST" => .Action,
+        "/api/collect" if method == "POST" => .Collect,
+        "/" => .Root,
+        _ => .NotFound,
     }
-    let req: HttpReq = match req_opt {
+}
+
+fn handle_health(cfg: TweedConfig, client: std.os.Fd) needs { std.os.Libc } {
+    let model_name: str = cfg.model.clone()
+    let body: HealthBody = HealthBody {
+        ok: true,
+        port: cfg.port,
+        feedPath: feed_path(cfg),
+        writer: cfg.writer.clone(),
+        model: model_name.clone(),
+        sparkModel: model_name,
+        intervalMinutes: cfg.intervalMinutes,
+        lastError: .None,
+    }
+    respond_json(client, 200u64, std.json.encode(body))
+}
+
+fn handle_feed(cfg: TweedConfig, client: std.os.Fd) needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let now: u64 = now_ms()
+    let existing: Option<Feed> = read_feed(cfg)
+    let stale: bool = match existing {
+        .None => true,
+        .Some(feed) => now > feed.generatedAt && now - feed.generatedAt > cfg.intervalMinutes * 60000u64,
+    }
+    if stale {
+        let regen: (Option<Feed>, Option<str>) = regenerate(cfg)
+        if regen.0 is .Some(fresh) {
+            respond_json(client, 200u64, std.json.encode(fresh))
+            return ()
+        }
+    }
+    match existing {
+        .Some(feed) => respond_json(client, 200u64, std.json.encode(feed)),
+        .None => respond_json(client, 200u64, std.json.encode(empty_feed(cfg))),
+    }
+}
+
+fn handle_generate(cfg: TweedConfig, client: std.os.Fd) needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let regen: (Option<Feed>, Option<str>) = regenerate(cfg)
+    match regen.0 {
+        .Some(feed) => respond_json(client, 200u64, std.json.encode(feed)),
+        .None => {
+            let err: ErrorBody = ErrorBody { ok: false, message: "generation failed" }
+            respond_json(client, 500u64, std.json.encode(err))
+        },
+    }
+}
+
+fn handle_action(cfg: TweedConfig, client: std.os.Fd, body: str) needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let parsed: Option<ActionRequest> = try {
+        let a: ActionRequest = std.json.decode<ActionRequest>(body)?
+        .Some(a)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    let action: ActionRequest = match parsed {
+        .Some(a) => a,
+        .None => {
+            let err: ErrorBody = ErrorBody { ok: false, message: "invalid action request" }
+            respond_json(client, 400u64, std.json.encode(err))
+            return ()
+        },
+    }
+    let feed: Feed = read_feed(cfg) ?? empty_feed(cfg)
+    let result: ActionResult = perform_action(cfg, feed, action)
+    respond_json(client, if result.ok { 200u64 } else { 400u64 }, std.json.encode(result))
+}
+
+fn handle_collect(client: std.os.Fd, body: str) needs { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+    let parsed: Option<CollectPayload> = try {
+        let p: CollectPayload = std.json.decode<CollectPayload>(body)?
+        .Some(p)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    let payload: CollectPayload = match parsed {
+        .Some(p) => p,
+        .None => {
+            let err: ErrorBody = ErrorBody { ok: false, message: "invalid collect request" }
+            respond_json(client, 400u64, std.json.encode(err))
+            return ()
+        },
+    }
+    let cwd: str = std.sys.cwd() ?? ""
+    let dir: str = std.path.join(cwd, "research/corpus")
+    let path: str = std.path.join(dir, "anomaly-tweets.jsonl")
+    let existing: str = std.sys.Fs.read_text(path) ?? ""
+    let added: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    added.push_str(existing)
+    let count: u64 = 0u64
+    for tweet in payload.tweets {
+        if tweet.text is .Some(text) && tweet.handle is .Some(handle) {
+            let clean: str = text.trim().clone()
+            if clean.len() > 0u64 {
+                let row: TweetOut = TweetOut {
+                    handle: handle.clone(),
+                    text: clean,
+                    time: (tweet.time ?? "").clone(),
+                }
+                added.push_str(std.json.encode(row))
+                added.push_byte(10u8)
+                count += 1u64
+            }
+        }
+    }
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move added)) ?? ()
+    let out: CountBody = CountBody { ok: true, count }
+    respond_json(client, 200u64, std.json.encode(out))
+}
+
+fn handle_root(cfg: TweedConfig, client: std.os.Fd) needs { std.sys.Host, std.os.Libc } {
+    let count: u64 = match read_feed(cfg) {
+        .Some(feed) => feed.itemCount,
+        .None => 0u64,
+    }
+    let text: str = "tweed bridge\n\nfeed:     ${count} items\nmodel:    ${cfg.model}\nfeed file ${feed_path(cfg)}\n\nendpoints: GET /api/feed, POST /api/generate, POST /api/action\n"
+    respond(client, 200u64, text, "text/plain; charset=utf-8")
+}
+
+fn handle_client(cfg: TweedConfig, client: std.os.Fd) needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock } {
+    let req: HttpReq = match read_request(client) {
         .Some(r) => r,
-        .None => return (),
+        .None => {
+            respond_json(client, 400u64, "{\"ok\":false,\"message\":\"bad request\"}")
+            return ()
+        },
     }
     if req.method == "OPTIONS" {
         respond(client, 204u64, "", "text/plain; charset=utf-8")
         return ()
     }
-    if req.path == "/api/health" {
-        let model_name: str = cfg.model.clone()
-        let body: HealthBody = HealthBody {
-            ok: true,
-            port: cfg.port,
-            feedPath: feed_path(cfg),
-            writer: cfg.writer.clone(),
-            model: model_name.clone(),
-            sparkModel: model_name,
-            intervalMinutes: cfg.intervalMinutes,
-            lastError: .None,
-        }
-        respond_json(client, 200u64, std.json.encode(body))
-        return ()
+    match route_of(req.method, req.path) {
+        .Health => handle_health(cfg, client),
+        .Feed => handle_feed(cfg, client),
+        .Generate => handle_generate(cfg, client),
+        .Action => handle_action(cfg, client, req.body),
+        .Collect => handle_collect(client, req.body),
+        .Root => handle_root(cfg, client),
+        .NotFound => {
+            let not_found: ErrorBody = ErrorBody { ok: false, message: "not found" }
+            respond_json(client, 404u64, std.json.encode(not_found))
+        },
     }
-    if req.path == "/api/feed" && req.method == "GET" {
-        let now: u64 = now_ms()
-        let existing: Option<Feed> = read_feed(cfg)
-        let stale: bool = existing is .None
-        if existing is .Some(feed) {
-            let age_ms: u64 = if now > feed.generatedAt { now - feed.generatedAt } else { 0u64 }
-            stale = age_ms > cfg.intervalMinutes * 60000u64
-        }
-        if stale {
-            let regen: (Option<Feed>, Option<str>) = regenerate(cfg)
-            if regen.0 is .Some(fresh) {
-                respond_json(client, 200u64, std.json.encode(fresh))
-                return ()
-            }
-        }
-        if existing is .Some(feed) {
-            respond_json(client, 200u64, std.json.encode(feed))
-        } else {
-            respond_json(client, 200u64, std.json.encode(empty_feed(cfg)))
-        }
-        return ()
-    }
-    if req.path == "/api/generate" && req.method == "POST" {
-        let regen: (Option<Feed>, Option<str>) = regenerate(cfg)
-        if regen.0 is .Some(feed) {
-            respond_json(client, 200u64, std.json.encode(feed))
-        } else {
-            let err: ErrorBody = ErrorBody { ok: false, message: "generation failed" }
-            respond_json(client, 500u64, std.json.encode(err))
-        }
-        return ()
-    }
-    if req.path == "/api/action" && req.method == "POST" {
-        let parsed: Option<ActionRequest> = try {
-            let a: ActionRequest = std.json.decode<ActionRequest>(req.body)?
-            .Some(a)
-        } catch {
-            std.json.Bad { .. } => .None,
-        }
-        if parsed is .None {
-            let err: ErrorBody = ErrorBody { ok: false, message: "invalid action request" }
-            respond_json(client, 400u64, std.json.encode(err))
-            return ()
-        }
-        let action: ActionRequest = match parsed { .Some(a) => a, .None => return () }
-        let feed: Feed = read_feed(cfg) ?? empty_feed(cfg)
-        let result: ActionResult = perform_action(cfg, feed, action)
-        respond_json(client, if result.ok { 200u64 } else { 400u64 }, std.json.encode(result))
-        return ()
-    }
-    if req.path == "/api/collect" && req.method == "POST" {
-        let parsed: Option<CollectPayload> = try {
-            let p: CollectPayload = std.json.decode<CollectPayload>(req.body)?
-            .Some(p)
-        } catch {
-            std.json.Bad { .. } => .None,
-        }
-        if parsed is .None {
-            let err: ErrorBody = ErrorBody { ok: false, message: "invalid collect request" }
-            respond_json(client, 400u64, std.json.encode(err))
-            return ()
-        }
-        let payload: CollectPayload = match parsed { .Some(p) => p, .None => return () }
-        let cwd: str = std.sys.cwd() ?? ""
-        let dir: str = std.path.join(cwd, "research/corpus")
-        let path: str = std.path.join(dir, "anomaly-tweets.jsonl")
-        let existing: str = std.sys.Fs.read_text(path) ?? ""
-        let added: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
-        added.push_str(existing)
-        let count: u64 = 0u64
-        for i in 0..payload.tweets.len() {
-            let tweet: CollectTweet = payload.tweets[i].clone()
-            if tweet.text is .Some(text) && tweet.handle is .Some(handle) {
-                let clean: str = text.trim().clone()
-                if clean.len() > 0u64 {
-                    let row: TweetOut = TweetOut {
-                        handle: handle.clone(),
-                        text: clean,
-                        time: (tweet.time ?? "").clone(),
-                    }
-                    added.push_str(std.json.encode(row))
-                    added.push_byte(10u8)
-                    count += 1u64
-                }
-            }
-        }
-        std.sys.Fs.make_dir_all(dir) ?? ()
-        std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move added)) ?? ()
-        let body: CountBody = CountBody { ok: true, count }
-        respond_json(client, 200u64, std.json.encode(body))
-        return ()
-    }
-    if req.path == "/" {
-        let feed_opt: Option<Feed> = read_feed(cfg)
-        let count: u64 = if feed_opt is .Some(f) { f.itemCount } else { 0u64 }
-        let text: str = "tweed bridge\n\nfeed:     ${count} items\nmodel:    ${cfg.model}\nfeed file ${feed_path(cfg)}\n\nendpoints: GET /api/feed, POST /api/generate, POST /api/action\n"
-        respond(client, 200u64, text, "text/plain; charset=utf-8")
-        return ()
-    }
-    let not_found: ErrorBody = ErrorBody { ok: false, message: "not found" }
-    respond_json(client, 404u64, std.json.encode(not_found))
 }
 
 pub fn serve(cfg: TweedConfig) -> () needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock } fails { std.os.Errno } {

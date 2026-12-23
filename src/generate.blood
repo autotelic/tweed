@@ -14,9 +14,11 @@ pub fn empty_feed(cfg: TweedConfig) -> Feed {
 }
 
 fn fallback_text(session: Session) -> str {
-    let opening: str = if session.state == "working" { "Still in the loop" }
-        else if session.state == "blocked" { "Blocked" }
-        else { "Parked for now" }
+    let opening: str = match session.state {
+        "working" => "Still in the loop",
+        "blocked" => "Blocked",
+        _ => "Parked for now",
+    }
     let body: str = clamp(session.lastText, 170u64)
     if body.len() > 0u64 {
         "${opening}: ${session.title}. ${body}"
@@ -65,7 +67,7 @@ fn material_session(session: Session) -> bool {
     if session.lastText.len() >= 20u64 {
         return true
     }
-    session.handoff is .Some(kind) && kind != "progress"
+    session.handoff is .Some(kind) && kind != .Progress
 }
 
 pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Process, std.sys.Clock } {

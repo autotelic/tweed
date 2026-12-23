@@ -325,7 +325,9 @@ pub fn sample_token(
                     top[j] = tmp
                     j -= 1u64
                 }
-            } else if x > top[top_k - 1u64] {
+                continue
+            }
+            if x > top[top_k - 1u64] {
                 top[top_k - 1u64] = x
                 let j: u64 = top_k - 1u64
                 while j > 0u64 && top[j - 1u64] < top[j] {
@@ -572,13 +574,15 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         return ()
     }
     let cmd: str = args[0]
-    if cmd == "prep" {
+    match cmd {
+        "prep" => {
         if args.len() < 4u64 {
             print_line("prep needs <tweets.jsonl> <fun-posts.txt> <out-dir>")?
             return ()
         }
         run_prep(args[1], args[2], args[3])?
-    } else if cmd == "train" {
+        },
+        "train" => {
         if args.len() < 3u64 {
             print_line("train needs <data> <out>")?
             return ()
@@ -623,7 +627,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         after = after / 32.0f32
         save_model(args[2], cfg, params)?
         print_line("trained ${param_count(cfg)} params for ${steps} steps; eval loss ${before} -> ${after} (last batch ${loss})")?
-    } else if cmd == "sample" {
+        },
+        "sample" => {
         if args.len() < 2u64 {
             print_line("sample needs <model>")?
             return ()
@@ -643,7 +648,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             out.push_byte(10u8)
             std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
         }
-    } else if cmd == "train-gru" {
+        },
+        "train-gru" => {
         if args.len() < 3u64 {
             print_line("train-gru needs <data> <out>")?
             return ()
@@ -690,7 +696,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         after = after / 8.0f32
         save_gru(args[2], cfg, params)?
         print_line("trained GRU ${gru_param_count(cfg)} params for ${steps} steps; eval loss ${before} -> ${after} (last batch ${loss})")?
-    } else if cmd == "sample-gru" {
+        },
+        "sample-gru" => {
         if args.len() < 2u64 {
             print_line("sample-gru needs <model>")?
             return ()
@@ -725,7 +732,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             out.push_byte(10u8)
             std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
         }
-    } else if cmd == "train-wgru" {
+        },
+        "train-wgru" => {
         if args.len() < 3u64 {
             print_line("train-wgru needs <words.u16> <out>")?
             return ()
@@ -775,7 +783,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         after = after / 8.0f32
         save_gru(args[2], cfg, params)?
         print_line("trained word GRU ${gru_param_count(cfg)} params for ${steps} steps; eval loss ${before} -> ${after} (last batch ${loss})")?
-    } else if cmd == "sample-wgru" {
+        },
+        "sample-wgru" => {
         if args.len() < 3u64 {
             print_line("sample-wgru needs <model> <vocab>")?
             return ()
@@ -798,9 +807,10 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             out.push_bytes(text)
             out.push_byte(10u8)
             std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
-        }
-    } else {
-        print_line("unknown command: ${cmd}")?
+        }        },
+        _ => {
+            print_line("unknown command: ${cmd}")?
+        },
     }
 }
 

@@ -1,14 +1,73 @@
 namespace tweed
 
-// Extractive handoff writer: detect what the agent needs, pick the one true
+// Extractive handoff writer: classify what the agent needs, pick the one true
 // sentence (the beat), clean it, and append a short deadpan action tag.
 
+@derive(Copy, Eq)
+pub enum HandoffKind {
+    Question,
+    Approval,
+    Blocked,
+    Failure,
+    Finished,
+    Progress,
+}
+
+pub fn HandoffKind.key(kind: HandoffKind) -> str {
+    match kind {
+        .Question => "question",
+        .Approval => "approval",
+        .Blocked => "blocked",
+        .Failure => "failure",
+        .Finished => "finished",
+        .Progress => "progress",
+    }
+}
+
 pub struct HandoffResult {
-    pub kind: str,
+    pub kind: HandoffKind,
     pub beat: str,
     pub post: str,
     pub dropped: bool,
 }
+
+const FAILURE_SIGNALS: [str; 8] = [
+    "failed", "error", "broken", "broke", "dead", "not working", "exceeded", "traceback",
+]
+const BLOCKED_SIGNALS: [str; 9] = [
+    "blocked", "stuck", "can't proceed", "waiting on", "needs review", "on hold",
+    "credit limit", "keychain", "permission",
+]
+const APPROVAL_SIGNALS: [str; 9] = [
+    "approve", "ready to", "shall i", "thumbs up", "your call", "pr is open",
+    "waiting for your", "mergeable", "awaiting",
+]
+const APPROVAL_LAST_WORDS: [str; 7] = [
+    "want me to", "shall i", "should i", "may i", "approve", "confirm", "ready for me to",
+]
+const QUESTION_SIGNALS: [str; 10] = [
+    "can you", "do you want", "should i", "which one", "what should", "let me know",
+    "what happened with", "you need to", "you should", "use your",
+]
+const FINISHED_SIGNALS: [str; 10] = [
+    "done", "shipped", "merged", "complete", "green", "installed", "verified",
+    "ready", "pulled", "is now at",
+]
+const HEDGES: [str; 24] = [
+    "so ", "ok so ", "okay ", "ok ", "right ", "yeah ", "well ", "i mean ",
+    "honestly ", "honestly, ", "basically ", "basically, ", "anyway ", "also ",
+    "and then ", "but ", "and ", "i'm going to ", "i'll ", "let me ",
+    "we need to ", "we should ", "just ", "the thing is ",
+]
+const NOISE_EXTENSIONS: [str; 18] = [
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".md", ".py", ".rs", ".go",
+    ".css", ".html", ".toml", ".yaml", ".yml", ".sql", ".sh", ".lock",
+]
+const JARGON: [str; 10] = [
+    "architecture", "implementation", "configuration", "environment", "primitives",
+    "isolation", "concurrent", "workstream", "provider", "invariant",
+]
+const PRONOUNS: [str; 5] = [" i ", " we ", " you ", " your ", " my "]
 
 fn is_space(b: u8) -> bool {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
@@ -51,23 +110,27 @@ fn lowercase_first_alpha(s: str) -> str {
         return s.clone()
     }
     let b: u8 = s.byte(idx)
-    if b >= 65u8 && b <= 90u8 {
-        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
-        for i in 0..s.len() {
-            if i == idx {
-                out.push_byte(b + 32u8)
-            } else {
-                out.push_byte(s.byte(i))
-            }
-        }
-        std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out))
-    } else {
-        s.clone()
+    if b < 65u8 || b > 90u8 {
+        return s.clone()
     }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        out.push_byte(if i == idx { b + 32u8 } else { s.byte(i) })
+    }
+    std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out))
 }
 
 fn is_hex_byte(b: u8) -> bool {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+fn contains_any(low: str, needles: [str]) -> bool {
+    for i in 0..needles.len() {
+        if low.contains(needles[i]) {
+            return true
+        }
+    }
+    false
 }
 
 fn token_is_noise(tok: str) -> bool {
@@ -81,21 +144,18 @@ fn token_is_noise(tok: str) -> bool {
     if low.starts_with("~/") || low.starts_with("./") || low.starts_with("/") || low.starts_with("../") {
         return true
     }
-    let exts: [str; 18] = [
-        ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".md", ".py", ".rs", ".go",
-        ".css", ".html", ".toml", ".yaml", ".yml", ".sql", ".sh", ".lock",
-    ]
-    for i in 0..exts.len() {
-        if low.ends_with(exts[i]) {
+    for ext in NOISE_EXTENSIONS {
+        if low.ends_with(ext) {
             return true
         }
     }
     if low.len() >= 7u64 {
-        let all_hex: bool = true
-        for i in 0..low.len() {
+        let all_hex: bool = for i in 0..low.len() {
             if !is_hex_byte(low.byte(i)) {
-                all_hex = false
+                break false
             }
+        } else {
+            true
         }
         if all_hex {
             return true
@@ -111,12 +171,11 @@ pub fn is_code_like(s: str) -> bool {
     if s.contains(" ~/") || s.starts_with("~/") || s.contains("/Users/") || s.contains("/private/") {
         return true
     }
-    let toks: Vec<str> = s.split(" ")
-    for i in 0..toks.len() {
-        if token_is_noise(toks[i]) {
+    for tok in s.split(" ") {
+        if token_is_noise(tok) {
             return true
         }
-        if toks[i].starts_with("--") && toks[i].len() > 2u64 {
+        if tok.starts_with("--") && tok.len() > 2u64 {
             return true
         }
     }
@@ -138,8 +197,7 @@ pub fn clean_beat(text: str) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(t.len())
     let toks: Vec<str> = t.split(" ")
     let first: bool = true
-    for i in 0..toks.len() {
-        let tok: str = toks[i]
+    for tok in toks {
         if tok.len() == 0u64 || token_is_noise(tok) {
             continue
         }
@@ -150,20 +208,14 @@ pub fn clean_beat(text: str) -> str {
         first = false
     }
     let cleaned: str = std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out))
-    let hedges: [str; 24] = [
-        "so ", "ok so ", "okay ", "ok ", "right ", "yeah ", "well ", "i mean ",
-        "honestly ", "honestly, ", "basically ", "basically, ", "anyway ", "also ",
-        "and then ", "but ", "and ", "i'm going to ", "i'll ", "let me ",
-        "we need to ", "we should ", "just ", "the thing is ",
-    ]
     let s: str = cleaned.trim().clone()
     let changed: bool = true
     let guard: u64 = 0u64
     while changed && guard < 3u64 {
         changed = false
-        for i in 0..hedges.len() {
-            if starts_with_ci(s, hedges[i]) {
-                s = s[hedges[i].len()..s.len()].trim().clone()
+        for hedge in HEDGES {
+            if starts_with_ci(s, hedge) {
+                s = s[hedge.len()..s.len()].trim().clone()
                 changed = true
             }
         }
@@ -171,23 +223,20 @@ pub fn clean_beat(text: str) -> str {
     }
     let s: str = lowercase_first_alpha(s)
     let s: str = s.replace("…", "").trim().clone()
-    let s: str = if s.ends_with(":") && s.len() < 60u64 {
-        s[0u64..s.len() - 1u64].trim().clone()
-    } else {
-        s
+    let s: str = match s.ends_with(":") && s.len() < 60u64 {
+        true => s[0u64..s.len() - 1u64].trim().clone(),
+        false => s,
     }
     let s: str = collapse_ws(s)
-    if s.len() > 220u64 {
-        let cut: u64 = s.floor_char_boundary(220u64)
-        let piece: str = s[0u64..cut].clone()
-        let last_space: u64 = find_last_space(piece)
-        if last_space > 140u64 {
-            piece[0u64..last_space].trim().clone()
-        } else {
-            piece.trim().clone()
-        }
-    } else {
-        s
+    if s.len() <= 220u64 {
+        return s
+    }
+    let cut: u64 = s.floor_char_boundary(220u64)
+    let piece: str = s[0u64..cut].clone()
+    let last_space: u64 = find_last_space(piece)
+    match last_space > 140u64 {
+        true => piece[0u64..last_space].trim().clone(),
+        false => piece.trim().clone(),
     }
 }
 
@@ -223,72 +272,56 @@ fn split_sentences(text: str) -> Vec<str> {
     out
 }
 
-fn hit_for(kind: str) -> str {
-    if kind == "failure" { "failed" }
-    else if kind == "blocked" { "blocked" }
-    else if kind == "approval" { "approve" }
-    else if kind == "question" { "?" }
-    else if kind == "finished" { "done" }
-    else { "" }
-}
-
-pub fn detect_handoff_text(text: str) -> str {
+pub fn detect_handoff_text(text: str) -> HandoffKind {
     let low: str = lowercase_ascii(text)
-    let trimmed: str = low.trim()
-    if trimmed.ends_with("?") || low.contains("? ") {
-        return "question"
+    if low.trim().ends_with("?") || low.contains("? ") {
+        return .Question
     }
-    let failure: [str; 8] = ["failed", "error", "broken", "broke", "dead", "not working", "exceeded", "traceback"]
-    for i in 0..failure.len() {
-        if low.contains(failure[i]) { return "failure" }
+    if contains_any(low, FAILURE_SIGNALS) {
+        return .Failure
     }
-    let blocked: [str; 9] = ["blocked", "stuck", "can't proceed", "waiting on", "needs review", "on hold", "credit limit", "keychain", "permission"]
-    for i in 0..blocked.len() {
-        if low.contains(blocked[i]) { return "blocked" }
+    if contains_any(low, BLOCKED_SIGNALS) {
+        return .Blocked
     }
-    let approval: [str; 9] = ["approve", "ready to", "shall i", "thumbs up", "your call", "pr is open", "waiting for your", "mergeable", "awaiting"]
-    for i in 0..approval.len() {
-        if low.contains(approval[i]) { return "approval" }
+    if contains_any(low, APPROVAL_SIGNALS) {
+        return .Approval
     }
-    let question: [str; 10] = ["can you", "do you want", "should i", "which one", "what should", "let me know", "what happened with", "you need to", "you should", "use your"]
-    for i in 0..question.len() {
-        if low.contains(question[i]) { return "question" }
+    if contains_any(low, QUESTION_SIGNALS) {
+        return .Question
     }
-    let finished: [str; 10] = ["done", "shipped", "merged", "complete", "green", "installed", "verified", "ready", "pulled", "is now at"]
-    for i in 0..finished.len() {
-        if low.contains(finished[i]) { return "finished" }
+    if contains_any(low, FINISHED_SIGNALS) {
+        return .Finished
     }
-    "progress"
+    .Progress
 }
 
-pub fn handoff_rank(kind: str) -> u64 {
-    if kind == "question" || kind == "approval" { 5u64 }
-    else if kind == "blocked" { 4u64 }
-    else if kind == "failure" { 3u64 }
-    else if kind == "finished" { 2u64 }
-    else { 1u64 }
+pub fn handoff_rank(kind: HandoffKind) -> u64 {
+    match kind {
+        .Question | .Approval => 5u64,
+        .Blocked => 4u64,
+        .Failure => 3u64,
+        .Finished => 2u64,
+        .Progress => 1u64,
+    }
 }
 
-pub fn detect_handoff(session: Session) -> str {
+pub fn detect_handoff(session: Session) -> HandoffKind {
     if session.lastText.len() == 0u64 {
-        return "progress"
+        return .Progress
     }
     if session.state == "blocked" {
-        return "blocked"
+        return .Blocked
     }
-    let low: str = lowercase_ascii(session.lastText)
-    let last_sent: Vec<str> = split_sentences(session.lastText)
-    let last: str = if last_sent.len() > 0u64 { lowercase_ascii(last_sent[last_sent.len() - 1u64]) } else { low }
-    let approval_words: [str; 7] = ["want me to", "shall i", "should i", "may i", "approve", "confirm", "ready for me to"]
-    for i in 0..approval_words.len() {
-        if last.contains(approval_words[i]) { return "approval" }
+    let sents: Vec<str> = split_sentences(session.lastText)
+    let last: str = if sents.len() > 0u64 {
+        lowercase_ascii(sents[sents.len() - 1u64])
+    } else {
+        lowercase_ascii(session.lastText)
     }
-    if detect_handoff_text(session.lastText) == "question" {
-        return "question"
+    if contains_any(last, APPROVAL_LAST_WORDS) {
+        return .Approval
     }
-    let kind: str = detect_handoff_text(session.lastText)
-    if kind == "question" { return "progress" }
-    kind
+    detect_handoff_text(session.lastText)
 }
 
 fn score_sentence(s: str, hit: str) -> f64 {
@@ -297,36 +330,48 @@ fn score_sentence(s: str, hit: str) -> f64 {
     if hit.len() > 0u64 && hit != "?" && low.contains(hit) {
         score += 3.0f64
     }
-    let has_digit: bool = false
-    for i in 0..s.len() {
+    let has_digit: bool = for i in 0..s.len() {
         let b: u8 = s.byte(i)
-        if b >= 48u8 && b <= 57u8 { has_digit = true }
+        if b >= 48u8 && b <= 57u8 {
+            break true
+        }
+    } else {
+        false
     }
     if has_digit { score += 1.5f64 }
     if s.contains("_") || s.contains("API") || s.contains("PR") || s.contains("CI") { score += 1.0f64 }
-    let pronouns: [str; 5] = [" i ", " we ", " you ", " your ", " my "]
-    for i in 0..pronouns.len() {
-        if " ${low} ".contains(pronouns[i]) { score += 0.5f64 }
+    let padded: str = " ${low} "
+    for i in 0..PRONOUNS.len() {
+        if padded.contains(PRONOUNS[i]) { score += 0.5f64 }
     }
     if s.len() <= 140u64 { score += 0.5f64 }
     if s.ends_with(":") { score -= 2.0f64 }
-    let jargon: [str; 10] = ["architecture", "implementation", "configuration", "environment", "primitives", "isolation", "concurrent", "workstream", "provider", "invariant"]
-    for i in 0..jargon.len() {
-        if contains_word(low, jargon[i]) { score -= 1.5f64 }
+    for word in JARGON {
+        if contains_word(low, word) { score -= 1.5f64 }
     }
     score
 }
 
+fn hit_for(kind: HandoffKind) -> str {
+    match kind {
+        .Failure => "failed",
+        .Blocked => "blocked",
+        .Approval => "approve",
+        .Question => "?",
+        .Finished => "done",
+        .Progress => "",
+    }
+}
+
 pub fn write_handoff(session: Session) -> HandoffResult {
     let text: str = session.lastText
-    let kind: str = detect_handoff(session)
-    if kind == "progress" {
+    let kind: HandoffKind = detect_handoff(session)
+    if kind is .Progress {
         return HandoffResult { kind, beat: "", post: "", dropped: true }
     }
     let raw_sents: Vec<str> = split_sentences(text)
     let sents: Vec<str> = Vec.with_capacity(raw_sents.len())
-    for i in 0..raw_sents.len() {
-        let raw: str = raw_sents[i]
+    for raw in raw_sents {
         if is_code_like(raw) || raw.contains("|") || raw.contains("```") || raw.contains("**") {
             continue
         }
@@ -334,26 +379,26 @@ pub fn write_handoff(session: Session) -> HandoffResult {
             continue
         }
         let cleaned: str = clean_beat(raw)
-        if cleaned.len() >= 20u64 && cleaned.len() <= 240u64 && !is_code_like(cleaned) && !cleaned.contains("|") {
-            let trimmed: str = cleaned.trim().clone()
-            if !trimmed.starts_with("-") && !trimmed.starts_with("*") && !trimmed.contains("<") {
-                sents.push(trimmed)
-            }
+        if cleaned.len() < 20u64 || cleaned.len() > 240u64 || is_code_like(cleaned) || cleaned.contains("|") {
+            continue
         }
+        let trimmed: str = cleaned.trim().clone()
+        if trimmed.starts_with("-") || trimmed.starts_with("*") || trimmed.contains("<") {
+            continue
+        }
+        sents.push(trimmed)
     }
     let hit: str = hit_for(kind)
-    let beat: str = ""
+    let best: str = ""
     let best_score: f64 = -1000000.0f64
-    for i in 0..sents.len() {
-        let sc: f64 = score_sentence(sents[i], hit)
+    for sentence in sents {
+        let sc: f64 = score_sentence(sentence, hit)
         if sc > best_score {
             best_score = sc
-            beat = sents[i].clone()
+            best = sentence.clone()
         }
     }
-    if beat.len() == 0u64 {
-        beat = clean_beat(text)
-    }
+    let beat: str = if best.len() > 0u64 { best } else { clean_beat(text) }
     if beat.len() == 0u64 {
         return HandoffResult { kind, beat: "", post: "", dropped: true }
     }
@@ -362,63 +407,57 @@ pub fn write_handoff(session: Session) -> HandoffResult {
     HandoffResult { kind, beat, post, dropped: false }
 }
 
-fn pick_tag(kind: str, beat: str) -> str {
+fn pick_tag(kind: HandoffKind, beat: str) -> str {
     let low: str = lowercase_ascii(beat)
-    let tags: Vec<str> = Vec.with_capacity(2u64)
-    if kind == "approval" {
-        tags.push("go?")
-        tags.push("approve?")
-    } else if kind == "blocked" {
-        tags.push("this one needs a human")
-        tags.push("somebody unblock this")
-    } else if kind == "failure" {
-        tags.push("handing this off")
-        tags.push("not me")
-    } else if kind == "finished" {
-        tags.push("good to go")
-        tags.push("that's a wrap")
-    } else {
-        return ""
+    let tags: [str; 2] = match kind {
+        .Approval => ["go?", "approve?"],
+        .Blocked => ["this one needs a human", "somebody unblock this"],
+        .Failure => ["handing this off", "not me"],
+        .Finished => ["good to go", "that's a wrap"],
+        .Question | .Progress => ["", ""],
     }
-    for i in 0..tags.len() {
-        if !low.contains(lowercase_ascii(tags[i])) {
-            return tags[i].clone()
+    for tag in tags {
+        if tag.len() > 0u64 && !low.contains(lowercase_ascii(tag)) {
+            return tag.clone()
         }
     }
     ""
 }
 
 fn last_question(text: str) -> str {
-    let sents: Vec<str> = split_sentences(text)
     let found: str = ""
-    for i in 0..sents.len() {
-        let s: str = sents[i].trim()
-        if s.ends_with("?") && s.len() >= 20u64 && s.len() <= 220u64 {
-            let low: str = lowercase_ascii(s)
-            if !low.starts_with("which ") && !low.starts_with("that ") && !low.starts_with("who ") && !low.starts_with("where ") {
-                found = s.clone()
-            }
+    for s in split_sentences(text) {
+        let trimmed: str = s.trim()
+        if !trimmed.ends_with("?") || trimmed.len() < 20u64 || trimmed.len() > 220u64 {
+            continue
         }
+        let low: str = lowercase_ascii(trimmed)
+        if low.starts_with("which ") || low.starts_with("that ") || low.starts_with("who ") || low.starts_with("where ") {
+            continue
+        }
+        found = trimmed.clone()
     }
     found
 }
 
 pub fn handoff_line(session: Session, fallback: str) -> str {
-    let kind: str = detect_handoff(session)
-    if kind == "question" || kind == "approval" {
+    let kind: HandoffKind = detect_handoff(session)
+    if kind is .Question | .Approval {
         let q: str = last_question(session.lastText)
         if q.len() > 0u64 {
-            if kind == "approval" {
-                return "${q}\napprove or tell me to ship."
+            return match kind {
+                .Approval => "${q}\napprove or tell me to ship.",
+                _ => q,
             }
-            return q
         }
     }
-    let action: str = if kind == "approval" { "approve or tell me to ship." }
-        else if kind == "blocked" { "blocked on you." }
-        else if kind == "failure" { "this needs a fix." }
-        else if kind == "finished" { "review and merge." }
-        else { "" }
+    let action: str = match kind {
+        .Approval => "approve or tell me to ship.",
+        .Blocked => "blocked on you.",
+        .Failure => "this needs a fix.",
+        .Finished => "review and merge.",
+        .Question | .Progress => "",
+    }
     if action.len() == 0u64 {
         return fallback.clone()
     }

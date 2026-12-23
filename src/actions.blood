@@ -156,7 +156,13 @@ fn open_in_herdr(cfg: TweedConfig, item: FeedItem) -> ActionResult needs { std.s
                 }
             }
             if !matched {
-                let cwd: str = if pane.foreground_cwd is .Some(v) { v.clone() } else if pane.cwd is .Some(v) { v.clone() } else { "" }
+                let cwd: str = match pane.foreground_cwd {
+                    .Some(v) => v.clone(),
+                    .None => match pane.cwd {
+                        .Some(v) => v.clone(),
+                        .None => "",
+                    },
+                }
                 if cwd == (item.directory ?? "") && cwd.len() > 0u64 {
                     if pane.agent_session is .Some(agent) {
                         let a: str = if agent.agent is .Some(v) { v.clone() } else { "" }
@@ -263,29 +269,19 @@ fn open_in_herdr(cfg: TweedConfig, item: FeedItem) -> ActionResult needs { std.s
 }
 
 fn action_text(request: ActionRequest) -> Option<str> {
-    if request.action == "prompt" {
-        if request.text is .Some(raw) {
-            let text: str = raw.trim().clone()
-            if text.len() == 0u64 || text.len() > 4000u64 {
-                return .None
-            }
-            return .Some(text)
-        }
-        return .None
+    match request.action {
+        "prompt" => match request.text {
+            .Some(raw) => {
+                let text: str = raw.trim().clone()
+                if text.len() == 0u64 || text.len() > 4000u64 { .None } else { .Some(text) }
+            },
+            .None => .None,
+        },
+        "continue" => .Some("Continue from where you left off. Pick the next concrete step; do not restate the plan."),
+        "approve" => .Some("Approved. Proceed with the current plan."),
+        "fork" => .Some("Fork from here and continue independently."),
+        "open" | "inspect" | "hold" | _ => .None,
     }
-    if request.action == "open" || request.action == "inspect" || request.action == "hold" {
-        return .None
-    }
-    if request.action == "continue" {
-        return .Some("Continue from where you left off. Pick the next concrete step; do not restate the plan.")
-    }
-    if request.action == "approve" {
-        return .Some("Approved. Proceed with the current plan.")
-    }
-    if request.action == "fork" {
-        return .Some("Fork from here and continue independently.")
-    }
-    .None
 }
 
 fn find_item(feed: Feed, item_id: str) -> Option<FeedItem> {
@@ -344,11 +340,10 @@ pub fn perform_action(cfg: TweedConfig, feed: Feed, request: ActionRequest) -> A
         .Some(found) => found,
         .None => return fail_action("unknown feed item: ${request.itemId}"),
     }
-    if request.action == "open" {
-        return open_in_herdr(cfg, item)
-    }
-    if request.action == "inspect" || request.action == "hold" {
-        return fail_action("${request.action} is handled in the feed")
+    match request.action {
+        "open" => return open_in_herdr(cfg, item),
+        "inspect" | "hold" => return fail_action("${request.action} is handled in the feed"),
+        _ => (),
     }
     let text_opt: Option<str> = action_text(request)
     let text: str = match text_opt {

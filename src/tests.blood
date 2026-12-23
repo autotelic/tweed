@@ -41,7 +41,7 @@ test "handoff classification and tag" {
         lastText: "the migration is applied. which option should we pick next?",
         recent: Vec.with_capacity(0u64),
     }
-    assert detect_handoff(question) == "question"
+    assert detect_handoff(question) == .Question
     let approval: Session = Session {
         key: "opencode:a",
         source: "opencode",
@@ -53,7 +53,7 @@ test "handoff classification and tag" {
         lastText: "the build is green and ready to approve.",
         recent: Vec.with_capacity(0u64),
     }
-    assert detect_handoff(approval) == "approval"
+    assert detect_handoff(approval) == .Approval
     let result: HandoffResult = write_handoff(approval)
     assert !result.dropped
     assert result.post.contains("go?") || result.post.contains("approve?")

@@ -20,22 +20,12 @@ priv fn time_text(ts_sec: u32, now_sec: u32) -> str {
     let ts: u64 = ts_sec.to_u64()
     let now: u64 = now_sec.to_u64()
     let diff: u64 = if now > ts { now - ts } else { 0 }
-    let n: u64 = 0
-    let unit: str = "s"
-    if diff < 60 {
-        n = diff
-        unit = "s"
-    } else if diff < 3600 {
-        n = diff / 60
-        unit = "m"
-    } else if diff < 86400 {
-        n = diff / 3600
-        unit = "h"
-    } else {
-        n = diff / 86400
-        unit = "d"
+    match diff {
+        d if d < 60 => "${d}s",
+        d if d < 3600 => "${d / 60}m",
+        d if d < 86400 => "${d / 3600}h",
+        d => "${d / 86400}d",
     }
-    "${n}${unit}"
 }
 
 priv fn emoji_for(idx: u64) -> str {
