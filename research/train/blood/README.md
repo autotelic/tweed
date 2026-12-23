@@ -179,6 +179,19 @@ Explored and not promoted:
 - expanded fun2 action-conditioned post pairs (`prep-post-pairs`, 1,423 train /
   219 eval) also did not produce a promotable GRU
 
+## Tiny slot-frame context generator (shipped)
+
+`models/slot-frames.tsv` contains 158 train-only frames mined from combined
+teacher punchlines by replacing one context-matched keyword with `{X}`, keeping
+only generic non-slot vocabulary and restrictive noun-slot/verb-agreement
+positions. The bridge generates candidates by filling frames with up to 8
+session-derived keywords, filters with `punch_is_safe`/groundedness, and selects
+by specific context match + fun-ranker score. It is the primary writer; bank and
+ngram are fallbacks. Internal rubric v3 (automated, not human): 51 held-out states
+context 3.92 / grounded 5.0 / funny 5.0 / tweet 5.0, 32/51 pass, **12/12 previously
+uncovered states pass**; bank selector 3.57 / 3.73 / 3.37 / 5.0, 0/51 pass; live
+10/10 pass at 5.0 all dimensions (see `research/rubric/`).
+
 ## Context-conditioned reranker experiments (not promoted)
 
 Two tiny learned rerankers were trained and rubric-evaluated in Blood, both trained

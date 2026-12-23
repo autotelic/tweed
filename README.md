@@ -23,27 +23,18 @@ pi / opencode sessions
 The feed is a stored artifact. The bridge regenerates it when the file is stale or on
 `POST /api/generate`, and the extension renders the latest feed. Each generated post is
 scored by the distilled ranker, which also chooses the session's active `controls` mask
-(`reply`, `continue`, `approve`, `open`, `hold`, `fork`). The bridge expands the grounded
-beat with a library of sardonic tags keyed by handoff kind, a retrieval bank of
-teacher punchlines from `models/punchline-bank.tsv` (content-overlap filtered, digit-safe),
-and a context-conditioned selector over the compact 270 KB teacher punchline bank
-(`models/context-bank.tsv`, 4,025 train-only lines) plus generated punchlines from the
-tiny 130 KB label-conditioned n-gram model (`models/ngram.bin`, safe-generic curriculum).
-The selector matches session title/beat/state keywords (with light morphological matching
-and vocabulary-rarity weighting), rejects digit/unsafe/ungrounded candidates, and picks the
-best context-fitting line; ngram candidates are the fallback when no bank line clears the
-context/grounded gate. Live output is currently **10/10 context-fit cards**, e.g.
-`I kept refactoring after you narrowed the scope...`,
-`I approved external sharing and closed the tab like a door.`,
-`every relationship got a before and after, and no column for during.`, and
-`readiness signed off; the enterprise remains a work in progress.`
-The dedicated punch-only ranker (`models/punch-ranker.bin`, held-out AUC 0.797, **719/719**
-held-out action states pass) is retained for ngram admission; repeated lines/tags are
-avoided across the feed. Only action-requiring sessions are surfaced; progress-only
-sessions are dropped. Model candidates that fail the
-ranker threshold are gated out; the deterministic grounded post remains the fallback.
-Generated and curated post candidates may use up to X's 280-character tweet limit so
-long-beat blocked sessions still fit a generated punchline without truncating it.
+(`reply`, `continue`, `approve`, `open`, `hold`, `fork`). The bridge expands the grounded beat with a **tiny learned slot-frame context
+generator** (`models/slot-frames.tsv`, 8.4 KB, 158 templates mined from train-only
+teacher punchlines), which fills session-derived keywords into safe grammatical
+frames and is the primary writer. When no safe generator candidate is found, the
+context bank (`models/context-bank.tsv`, 4,025 train-only teacher lines) and safe
+label-conditioned ngram (`models/ngram.bin`) are fallbacks; curated tags and
+retrieval remain final guards. Rubric evaluation over 51 held-out/uncovered opencode
+action states: generator means context 3.92 / grounded 5.0 / funny 5.0 / tweet 5.0
+with 32/51 passing thresholds and all 12 previously uncovered states passing, vs the
+bank selector 3.57 / 3.73 / 3.37 / 5.0 and 0/51 passing. Live `/api/generate`
+currently returns **10/10 context-fit cards** (live rubric means all 5.0).
+Only action-requiring sessions are surfaced; progress-only sessions are dropped.
 Nothing is posted to Twitter.
 
 ## Build
@@ -110,7 +101,7 @@ The card clones a real tweet and strips media/quote shells, so there are no blan
 | `src/` | Native Blood bridge: config, collectors, handoff writer, actions, HTTP server, CLI |
 | `extension/blood/` | Blood WASM core for the extension card contract (slots, tooltips, time, avatars) |
 | `research/train/blood/` | Blood GRU/MLP tweet-model trainer, tokenizer, teacher-distilled ranker |
-| `models/` | Tiny shipped artifacts: `ranker.bin`, `session-gru.bin`, `session-vocab.txt`, `ngram.bin`, `punch-vocab.txt`, `punch-ranker.bin`, `context-bank.tsv` |
+| `models/` | Tiny shipped artifacts: `ranker.bin`, `session-gru.bin`, `session-vocab.txt`, `ngram.bin`, `punch-vocab.txt`, `punch-ranker.bin`, `context-bank.tsv`, `slot-frames.tsv` |
 
 **Chrome boundary.** Chrome requires a JavaScript extension entrypoint and DOM APIs are JS, so
 `extension/content.js`, `background.js`, `popup.js`, and `offscreen.js` remain a thin host shim

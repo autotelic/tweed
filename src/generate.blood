@@ -102,6 +102,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let ng_vocab: Vec<str> = if ng.len() > 0u64 { load_vocab(cfg.ngramVocab) } else { Vec.with_capacity(0u64) }
     let pr_opt: Option<PunchRankModel> = load_punch_ranker(cfg.punchRankerModel)
     let cbank: Vec<(str, str)> = load_context_bank(cfg.contextBank)
+    let slot_frames: Vec<(str, str)> = load_slot_frames(cfg.slotFrames)
     let vocab_ids: std.Map<str, u16> = std.Map.new()
     for vi in 32u64..ng_vocab.len() {
         vocab_ids.insert(ng_vocab[vi].clone(), vi.to_u16())
@@ -124,6 +125,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let used_punches: Vec<str> = Vec.with_capacity(16u64)
     let used_ngram: Vec<str> = Vec.with_capacity(16u64)
     let used_bank: Vec<str> = Vec.with_capacity(16u64)
+    let used_slot: Vec<str> = Vec.with_capacity(16u64)
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
         let project: str = basename_of(session.directory)
@@ -139,6 +141,9 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         let ctx_post: str = ""
         let ctx_punch: str = ""
         let ctx_score: f32 = -1.0f32
+        let slot_post: str = ""
+        let slot_punch: str = ""
+
         if !result.dropped && result.post.len() >= 20u64 {
             cands.push(result.post.clone())
         }
@@ -231,6 +236,25 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                         ctx_post = post
                         ctx_punch = punch.clone()
                     }
+                }
+            }
+            if slot_frames.len() > 0u64 && !result.dropped && result.beat.len() >= 12u64 {
+                match pr_opt {
+                    .Some(pr) => {
+                        let title_text: str = "${project} ${session.title}"
+                        let label: str = HandoffKind.key(result.kind)
+                        match generate_slot_punchline(slot_frames, title_text, result.beat, state, label, vocab_ids, generic, pr, used_slot) {
+                            .Some(pair) => {
+                                let cand: str = "${result.beat} ${pair.0}"
+                                if cand.len() <= 280u64 {
+                                    slot_punch = pair.0.clone()
+                                    slot_post = cand
+                                }
+                            },
+                            .None => (),
+                        }
+                    },
+                    .None => (),
                 }
             }
             let tags: [str; 5] = sardonic_tags(result.kind)
@@ -332,11 +356,17 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                 used_bank.push(ctx_punch)
             }
         }
+        if slot_post.len() > 0u64 {
+            best = slot_post.clone()
+            if slot_punch.len() > 0u64 {
+                used_slot.push(slot_punch)
+            }
+        }
         items.push(to_item_with_controls(session, best, controls_opt))
     }
     let model_name: str = match (ranker_opt, punch_opt, gru_opt) {
-        (.Some(_), .Some(_), _) => "voicepack+ranker+bank+ngram",
-        (.Some(_), .None, .Some(_)) => "voicepack+ranker+bank+ngram",
+        (.Some(_), .Some(_), _) => "voicepack+ranker+bank+slotgen+ngram",
+        (.Some(_), .None, .Some(_)) => "voicepack+ranker+bank+slotgen+ngram",
         (.Some(_), .None, .None) => "voicepack+ranker+bank",
         _ => "voicepack:4.6kb",
     }

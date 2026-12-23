@@ -112,6 +112,50 @@ fn run_config() needs { std.sys.Host, std.sys.Env } fails { std.sys.IoError } {
     print_line(std.json.format_pretty(std.json.encode(cfg)) ?? std.json.encode(cfg))?
 }
 
+fn run_slot_batch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 5u64 {
+        print_line("slot-batch needs <frames.tsv> <punch-vocab.txt> <punch-ranker.bin> <tsv: label\ttitle\tbeat\tstate>")?
+        return ()
+    }
+    let frames: Vec<(str, str)> = load_slot_frames(args[1])
+    let vocab: Vec<str> = load_vocab(args[2])
+    let vocab_ids: std.Map<str, u16> = std.Map.new()
+    for i in 32u64..vocab.len() {
+        vocab_ids.insert(vocab[i].clone(), i.to_u16())
+    }
+    let generic: std.Set<str> = std.Set.new()
+    let glimit: u64 = if vocab.len() > 1500u64 { 1500u64 } else { vocab.len() }
+    if glimit > 32u64 {
+        for i in 32u64..glimit { generic.insert(vocab[i].clone()) }
+    }
+    let ranker: Option<PunchRankModel> = load_punch_ranker(args[3])
+    let raw: str = std.sys.Fs.read_text(args[4]) ?? ""
+    match ranker {
+        .Some(pr) => {
+            let used: Vec<str> = Vec.with_capacity(0u64)
+            for line in raw.lines() {
+                let p1: u64 = line.find("\t") ?? line.len()
+                if p1 >= line.len() { continue }
+                let label: str = line[0u64..p1].clone()
+                let rest1: str = line[p1 + 1u64..line.len()].clone()
+                let p2: u64 = rest1.find("\t") ?? rest1.len()
+                if p2 >= rest1.len() { continue }
+                let title: str = rest1[0u64..p2].clone()
+                let rest2: str = rest1[p2 + 1u64..rest1.len()].clone()
+                let p3: u64 = rest2.find("\t") ?? rest2.len()
+                if p3 >= rest2.len() { continue }
+                let beat: str = rest2[0u64..p3].clone()
+                let state: str = rest2[p3 + 1u64..rest2.len()].clone()
+                match generate_slot_punchline(frames, title, beat, state, label, vocab_ids, generic, pr, used) {
+                    .Some(pair) => print_line(pair.0)?,
+                    .None => print_line("")?,
+                }
+            }
+        },
+        .None => (),
+    }
+}
+
 fn run_cli() -> () needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.FsSys, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let args: Vec<str> = std.os.args()
     let cmd: str = if args.len() > 0u64 { args[0] } else { "help" }
@@ -121,6 +165,7 @@ fn run_cli() -> () needs { std.sys.Host, std.os.Libc, std.sys.Process, std.sys.F
         "state" => run_state()?,
         "feed" => run_feed()?,
         "config" => run_config()?,
+        "slot-batch" => run_slot_batch(args)?,
         _ => {
             print_line("tweed 0.1.0")?
             print_line("usage: tweed <serve [--port N] [--interval N] | once | state | feed | config>")?

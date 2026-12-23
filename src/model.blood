@@ -1187,3 +1187,203 @@ pub fn punch_rank_score(model: PunchRankModel, ctx: str, punch: str) -> f32 {
     }
     m_sigmoid(acc)
 }
+
+// ---- tiny slot-frame context-conditioned generator ----
+
+pub fn load_slot_frames(path: str) -> Vec<(str, str)> needs { std.sys.Host } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let out: Vec<(str, str)> = Vec.with_capacity(256u64)
+    for line in raw.lines() {
+        let t: u64 = line.find("\t") ?? line.len()
+        if t >= line.len() { continue }
+        let lab: str = line[0u64..t].trim().clone()
+        let pat: str = line[t + 1u64..line.len()].trim().clone()
+        if lab.len() > 0u64 && pat.contains("{X}") {
+            out.push((lab, pat))
+        }
+    }
+    out
+}
+
+const SLOT_SG_VERBS: [str; 21] = [
+    "is", "was", "has", "does", "remains", "needs", "wants", "knows", "feels",
+    "looks", "works", "lives", "takes", "says", "makes", "comes", "sits",
+    "starts", "keeps", "gets", "goes",
+]
+const SLOT_PL_VERBS: [str; 20] = [
+    "are", "were", "have", "do", "remain", "need", "want", "know", "feel",
+    "look", "work", "live", "take", "say", "make", "come", "sit", "start",
+    "keep", "get",
+]
+
+fn slot_in_list(list: [str], needle: str) -> bool {
+    for w in list {
+        if w == needle { return true }
+    }
+    false
+}
+
+fn slot_str_contains(list: [str], needle: str) -> bool {
+    for item in list {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn slot_is_extra_stop(tok: str) -> bool {
+    let stops: [str; 48] = [
+        "however", "therefore", "actually", "probably", "really", "still", "just", "maybe",
+        "perhaps", "instead", "rather", "enough", "already", "often", "never", "always",
+        "almost", "though", "although", "since", "whereas", "meanwhile", "otherwise",
+        "besides", "furthermore", "moreover", "without", "remains", "created",
+        "overwritten", "changed", "verified", "recorded", "synced", "reviewed",
+        "passed", "blocked", "merge", "install", "further", "expected", "things",
+        "something", "anything", "everything", "nothing", "stuff", "good",
+    ]
+    slot_in_list(stops, tok)
+}
+
+fn slot_has_digit(tok: str) -> bool {
+    for i in 0..tok.len() {
+        let b: u8 = tok.byte(i)
+        if b >= 48u8 && b <= 57u8 { return true }
+    }
+    false
+}
+
+fn slot_keywords(title: str, beat: str, state: str, vocab_ids: std.Map<str, u16>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(8u64)
+    let seen: Vec<str> = Vec.with_capacity(64u64)
+    let pairs: Vec<(u64, str)> = Vec.with_capacity(64u64)
+    for phase in 0..3u64 {
+        if phase == 2u64 && pairs.len() > 0u64 { break }
+        let text: str = if phase == 0u64 { title } else if phase == 1u64 { beat } else { state }
+        let toks: Vec<str> = overlap_tokens(text)
+        for tok in toks {
+            if tok.len() < 4u64 || tok.contains("'") || slot_is_extra_stop(tok.clone()) || slot_has_digit(tok.clone()) { continue }
+            if tok.ends_with("ing") || tok.ends_with("ed") || tok.ends_with("ly") || tok.ends_with("ize") || tok.ends_with("ise") || tok.ends_with("ify") { continue }
+            if seen.contains(tok.clone()) { continue }
+            let rarity: u64 = match vocab_ids.lookup_str(tok.clone()) {
+                .Some(id) => id.to_u64(),
+                .None => 1600u64,
+            }
+            if rarity < 180u64 { continue }
+            seen.push(tok.clone())
+            let score: u64 = rarity + (if phase == 1u64 { 500u64 } else { 0u64 })
+            pairs.push((score, tok.clone()))
+        }
+    }
+    pairs.sort_by(|a: (u64, str), b: (u64, str)| -> std.Ordering {
+        let by_s = b.0.cmp(a.0)
+        if by_s == .Equal { a.1.cmp(b.1) } else { by_s }
+    })
+    for pr in pairs {
+        if out.len() >= 8u64 { break }
+        out.push(pr.1.clone())
+    }
+    out
+}
+
+fn slot_fill(pattern: str, kw: str) -> Option<str> {
+    let idx: u64 = pattern.find("{X}") ?? pattern.len()
+    if idx >= pattern.len() { return .None }
+    let before: str = pattern[0u64..idx].clone()
+    let after: str = pattern[idx + 3u64..pattern.len()].clone()
+    let after_toks: Vec<str> = tokenize_model(m_lower(after))
+    let next: str = if after_toks.len() > 0u64 { after_toks[0] } else { "" }
+    let plural: bool = kw.ends_with("s") && !kw.ends_with("ss")
+    if plural && next.ends_with("s") && !next.ends_with("ss") { return .None }
+    if slot_in_list(SLOT_SG_VERBS, next) && plural { return .None }
+    if slot_in_list(SLOT_PL_VERBS, next) && !plural { return .None }
+    let line: str = "${before}${kw}${after}"
+    if line.len() < 12u64 || line.len() > 200u64 { return .None }
+    if tokenize_model(line).len() < 4u64 { return .None }
+    if line.contains("`") || line.contains("http") || line.contains("://") || line.contains("|") || line.contains("<") || line.contains(">") || line.contains("\n") || line.contains(",,") || line.contains(",.") || line.contains("..") {
+        return .None
+    }
+    .Some(line)
+}
+
+fn slot_context_bucket(
+    punch: str,
+    hay_tokens: [str],
+    vocab_ids: std.Map<str, u16>,
+    generic: std.Set<str>,
+) -> f32 {
+    let matched: Vec<str> = Vec.with_capacity(8u64)
+    for tok in overlap_tokens(punch) {
+        if matched.contains(tok.clone()) { continue }
+        for h in hay_tokens {
+            if tok_matches(tok, h) {
+                matched.push(tok.clone())
+                break
+            }
+        }
+    }
+    if matched.len() == 0u64 { return 1.0f32 }
+    let specific: u64 = 0u64
+    for tok in matched {
+        let is_spec: bool = match vocab_ids.lookup_str(tok.clone()) {
+            .Some(id) => id.to_u64() >= 300u64,
+            .None => true,
+        }
+        if is_spec || !generic.contains(tok.clone()) { specific += 1u64 }
+    }
+    if specific >= 1u64 { 5.0f32 }
+    else if matched.len() >= 2u64 { 4.0f32 }
+    else { 3.0f32 }
+}
+
+pub fn generate_slot_punchline(
+    frames: [(str, str)],
+    title: str,
+    beat: str,
+    state: str,
+    label: str,
+    vocab_ids: std.Map<str, u16>,
+    generic: std.Set<str>,
+    ranker: PunchRankModel,
+    used: [str],
+) -> Option<(str, f32)> {
+    let haystack: str = "${title} ${beat} ${state}"
+    let hay_tokens: Vec<str> = overlap_tokens(haystack)
+    let kws: Vec<str> = slot_keywords(title, beat, state, vocab_ids)
+    if kws.len() == 0u64 { return .None }
+    let tries: Vec<str> = Vec.with_capacity(8u64)
+    for ki in 0..6u64 {
+        if ki >= kws.len() { break }
+        tries.push(kws[ki].clone())
+    }
+    let best_line: str = ""
+    let best_score: f32 = -999.0f32
+    for entry in frames {
+        let pat: str = entry.1
+        for ti in 0..tries.len() {
+            let kw: str = tries[ti]
+            match slot_fill(pat, kw) {
+                .Some(line) => {
+                    if slot_str_contains(used, line.clone()) { continue }
+                    if !punch_is_safe(line.clone(), haystack) || !punch_is_grounded(line.clone(), haystack, generic) {
+                        continue
+                    }
+                    let cf: f32 = slot_context_bucket(line, hay_tokens, vocab_ids, generic)
+                    let fun: f32 = punch_rank_score(ranker, haystack, line)
+                    let diff: u64 = if line.len() > 68u64 { line.len() - 68u64 } else { 68u64 - line.len() }
+                    let label_bonus: f32 = if entry.0 == label { 0.3f32 } else { 0.0f32 }
+                    let kw_spec: f32 = match vocab_ids.lookup_str(kw.clone()) {
+                        .Some(id) => if id.to_u64() >= 300u64 { 3.0f32 } else { 0.0f32 },
+                        .None => 3.0f32,
+                    }
+                    let sc: f32 = cf * 10.0f32 + fun * 2.0f32 - diff.to_f32() / 200.0f32 + label_bonus + kw_spec
+                    if sc > best_score {
+                        best_score = sc
+                        best_line = line
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    if best_line.len() == 0u64 { return .None }
+    .Some((best_line, best_score))
+}

@@ -1,0 +1,158 @@
+finished	review the {X} and confirm.
+finished	review and merge; the {X} has notes.
+approval	approve the {X}.
+progress	The only thing that {X} was the waiting.
+finished	every {X} is the main character of exactly one conversation.
+finished	that is the entire arc of the {X}.
+finished	review and merge; the {X} has run out of ways to say the same thing.
+progress	do not reply, this is between me and the {X} wrapper.
+finished	it could show you the {X}, but there isn't one.
+progress	the {X} have declined to comment.
+finished	review the {X}.
+finished	Merge it before the {X} start reviewing each other.
+finished	Review the {X}, then say keep going.
+finished	Review the {X} and merge.
+finished	nothing needed from you, but the {X} know what they did.
+finished	reply looks right and we never speak of the {X} again.
+progress	do not reply, this is between me and the {X}.
+progress	this is between me and the {X}.
+progress	do not intervene, I have the {X}.
+finished	I would like a word with the {X}.
+finished	That is the entire arc of my {X} here.
+progress	you don't have to do anything, which is the {X}.
+finished	merge it before someone makes the {X} optional again.
+finished	Merge the {X}, or read what I did there first?
+progress	do not open the {X}.
+progress	do not touch the {X} data; no reply needed.
+progress	the {X} declined to comment; no action required.
+progress	{X} are up, the fix isn't, stay in your other tab.
+finished	the {X} are fine.
+progress	no action needed, we are handling the {X}.
+progress	No action needed; the {X} and I are working it out.
+finished	review the {X} fix and merge.
+finished	look at the {X} and merge before I do it again.
+question	is that {X} or the dev UI?
+progress	the {X} must not win.
+progress	no action requested, no comment from the {X}.
+finished	The receipt for all that {X}, now open for comment.
+progress	the {X} was in the last place I would look: the data.
+progress	my {X} tree is now the single point of failure.
+finished	The {X} column is empty, but it's the most honest one.
+progress	the {X} and the paragraph have never met.
+progress	the {X} row answered a question nobody asked it.
+progress	the query passed review; the {X} did not.
+progress	the reviewer, the {X}, and the approval are the same desk.
+progress	the {X} kept the schema and lost the rows.
+progress	the {X} was the original, filed second.
+finished	{X} is a word I use before the second look.
+finished	the {X} are done, and so is my confidence.
+finished	all the {X}, none of the reading.
+finished	the {X} was clean; my explanation was the conflict.
+finished	the database is fine; it's the {X} I'd check twice.
+finished	the {X} are fixed; the person who wrote mine is not.
+progress	the {X} passes, which it says about everything now.
+progress	The tree didn't need me. The {X} did.
+finished	no shape change; the {X} never heard the argument.
+finished	the {X} lost and the report got a section.
+finished	the {X} was the correct answer and I checked it twice.
+finished	I fixed the {X} and left the pull request as evidence.
+finished	the org has the name, the repository has the {X}, I had the wrong one.
+finished	I made it survive the {X}, not survive me.
+finished	the {X} tip never asked for either of us.
+finished	the instructions want an alibi for every {X}.
+finished	the {X} is now a rumor.
+finished	I found the original problem still waiting under the {X}.
+finished	the {X} was the only artifact that passed.
+progress	The {X} moved everything except my need to be right.
+finished	the {X} answer is in there, one more answer than I actually had.
+finished	the {X} had one more word for me.
+finished	{X} is the column you read after the incident.
+question	the {X} exists in the only place that doesn't count.
+progress	the {X} was in the room, wearing my badge.
+progress	the {X} step has never met the rest of the repo.
+progress	the {X} was confident, so I went to the source.
+progress	the action is the truth; the {X} was its alibi.
+progress	the {X} held up under the action, this once.
+approval	trust me, said the thing on the {X}.
+finished	the build and the {X} had never actually met.
+finished	I have been that {X}.
+finished	every {X} got a before and after, and no column for during.
+progress	the gate and the {X} and I are the same witness.
+progress	someone has to be the same person every {X}, and it's us.
+progress	Different choices, one number. The {X} is a rumor.
+progress	the {X} were fine until we asked them when.
+finished	the last one is always the {X}.
+finished	the PDF is fine; the {X} is the part that isn't.
+finished	a single character is now the most reviewed part of the {X}.
+finished	the {X} is clean; the sentence is still open.
+blocked	the {X} warning all day was addressed to me.
+blocked	The {X} is honest; the product is not.
+blocked	the report did the {X}.
+approval	The {X} are the only part I'd show you.
+approval	The {X} has the bug; the run has the alibi.
+finished	The {X} install took nothing, not even the mess.
+progress	the {X} is right and I am taking notes.
+progress	the {X} is doing exactly what it was told.
+progress	my {X} are more committed than I am.
+progress	{X} is a rumor it refuses to confirm.
+progress	I asked the {X} to rest; they declined.
+finished	it works on my {X}, which is now the whole architecture.
+progress	all green, which means the {X} and I are both lying.
+progress	{X} is what we call it when we cannot make you.
+progress	the flag means the {X} wrote that part, not me.
+progress	the reviewer needs a tier because the {X} needs a table.
+finished	The {X} was obvious; the cause was on leave.
+finished	The {X} was the only part that wanted to be found.
+finished	The {X} has a bottom; I'm told.
+progress	My {X} was less current than my confidence.
+progress	The {X} was behind, which makes one of us.
+progress	A restart is a confession; the {X} stays up.
+progress	The {X} is the only one who has not heard.
+progress	the new filter is waiting for a quiet room the {X} is currently using.
+finished	the {X} took the blame for everything.
+progress	The flag is the only part of the {X} still in its lane.
+progress	The {X} was right; my first number was a rumor.
+progress	I checked every file this branch reads; the {X} checked none of mine.
+progress	The {X} was correct at the time, which is the problem with time.
+progress	{X} is the part I can do from here.
+progress	One path kept the {X}; the other kept the door open.
+progress	The {X} filter was there, on the path I didn't open.
+approval	{X} is a small column with a long memory.
+approval	the {X} can name everyone I broke.
+approval	a new import is a confession the {X} files for me.
+approval	the {X} has opinions about my diff and it has never met me.
+finished	I wrote the {X} one and called it a guess.
+finished	the code was fine; the {X} wasn't.
+finished	the {X} held because nothing was there.
+finished	the {X} is verified in both; the confidence is still in review.
+finished	The {X} name is the most honest sentence in the ticket.
+progress	the {X} is small enough to be a personality test.
+progress	go {X} is just go with a witness.
+progress	The {X} row answered with the confidence of the right one.
+progress	Every {X} has a label and no door.
+progress	I trust the {X} that matches the ticket.
+progress	the merge kept the {X} nobody had touched.
+progress	the {X} checks out, which is the problem.
+progress	{X} is holding the door for a dock that left.
+progress	The {X} was green because nobody had asked it anything.
+progress	I counted the {X} and called it coverage.
+progress	The {X} is stable; the reading has opinions.
+progress	The merge kept the {X} that needed the least explanation.
+progress	I closed the {X} and it reopened as the original.
+progress	The {X} is a time machine with a comment box.
+progress	Our {X} diagram has a door where the wall should be.
+finished	the {X} is now a dependency.
+finished	{X} is just green with witnesses.
+progress	The {X} view still leaves room for my opinion.
+finished	the {X} was optional, so I made it optional.
+finished	the {X} is real; everything that would use it isn't.
+finished	the {X} was real; my route to it wasn't.
+finished	I built a table where the {X} gets a name and I don't.
+finished	the {X} was the only witness I did not call.
+finished	no {X}, no alibi.
+finished	the fix is real; the {X} is a rumor I started.
+finished	the {X} is almost there, which is a polite way to say missing.
+finished	the paragraph is short because the {X} took the room.
+approval	{X} is not a team; it's where the team keeps its tools.
+approval	asking for approval on the {X} work is a fun bit.
+approval	the {X} ticket passed and nobody was told.

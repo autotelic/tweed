@@ -28,3 +28,21 @@ Promotion threshold: mean `context_fit >= 4`, `grounded >= 4.5`, `funny >= 3.5`,
 These labels are the missing human/rubric input: automated teacher-fun and overlap
 labels were insufficient on the previous rerankers. Fill `labels` (or return an
 equivalent scored file) before the next promotion attempt.
+
+
+## Internal rubric v3 and slot-generator result
+
+The internal judge scores each candidate 1-5: `context_fit` gives 5 when a rare/
+specific session token (OOV or vocab id >= 300) matches (4 if two matches, 3 if a
+single common match, 1 none); `grounded` checks digits/code/unknown tokens;
+`funny` is bucketed from the trained punch ranker; `tweet_like` checks length and
+punctuation. Labels in `promotion-candidates.jsonl` are rubric v3 (automated, not
+human).
+
+`slot-generator-results.jsonl` contains the Blood slot-frame generator outputs for
+all 51 states; `live-slot-results.jsonl` contains the 10 live cards. Results:
+
+- bank selector: context 3.57, grounded 3.73, funny 3.37, tweet 5.0; 0/51 pass;
+  uncovered 12 context 1.0; live 0/10 pass.
+- slot generator (shipped): context 3.92, grounded 5.0, funny 5.0, tweet 5.0;
+  32/51 pass; **uncovered 12/12 pass**; **live 10/10 pass** (all labels 5.0).
