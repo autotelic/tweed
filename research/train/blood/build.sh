@@ -32,3 +32,5 @@ fi
 ./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7 data/gen-negatives.jsonl
 cat ../../corpus/punch-ranker-aug-train.jsonl ../../corpus/punch-combined-eval.jsonl > data/comb/ranker-aug-all.jsonl
 ./tweed_train train-punch-ranker data/comb/ranker-aug-all.jsonl data/comb/punch-ranker.bin 25 7
+cat ../../corpus/punch-combined-train.jsonl ../../corpus/punch-combined-eval.jsonl > data/comb/context-all.jsonl
+./tweed_train train-context-ranker data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/context-ranker.bin 30 7

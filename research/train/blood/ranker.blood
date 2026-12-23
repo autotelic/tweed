@@ -688,3 +688,469 @@ pub fn load_punch_ranker(path: str) -> PunchRankModel needs { std.sys.Fs } fails
     }
     PunchRankModel { dim, bias, w }
 }
+
+// ---- context-conditioned reranker ----
+// Scores a candidate punchline against session title/beat/state features
+// (morphological keyword matches, rarity buckets, lexical style) so the tiny
+// model itself ranks context fit + humor instead of hand-weighted heuristics.
+
+const CTX_STOPS: [str; 55] = [
+    "about", "after", "again", "already", "also", "because", "been", "before", "being",
+    "between", "could", "does", "doing", "from", "have", "having", "here", "into", "just",
+    "like", "more", "most", "much", "must", "only", "other", "over", "same", "should",
+    "some", "stand", "still", "such", "than", "that", "their", "them", "then", "there",
+    "these", "they", "thing", "this", "those", "through", "very", "what", "when", "where",
+    "which", "while", "will", "with", "would", "your",
+]
+
+fn ctx_tokens(s: str) -> Vec<str> {
+    tokenize_line(lower_str(s))
+}
+
+fn ctx_content(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(48u64)
+    for tok in ctx_tokens(s) {
+        if tok.len() < 4u64 { continue }
+        let stop: bool = false
+        for w in CTX_STOPS {
+            if tok == w { stop = true; break }
+        }
+        if !stop { out.push(tok.clone()) }
+    }
+    out
+}
+
+fn ctx_tok_matches(a: str, b: str) -> bool {
+    if a == b { return true }
+    let la: u64 = a.len()
+    let lb: u64 = b.len()
+    if la >= 4u64 && lb >= 4u64 {
+        if la > lb && a.starts_with(b) {
+            let suf: str = a[lb..la]
+            if suf == "s" || suf == "es" || suf == "d" || suf == "ed" || suf == "ing" || suf == "er" || suf == "ers" || suf == "ion" || suf == "ions" || suf == "ly" {
+                return true
+            }
+        }
+        if lb > la && b.starts_with(a) {
+            let suf: str = b[la..lb]
+            if suf == "s" || suf == "es" || suf == "d" || suf == "ed" || suf == "ing" || suf == "er" || suf == "ers" || suf == "ion" || suf == "ions" || suf == "ly" {
+                return true
+            }
+        }
+        if la >= 5u64 && a.ends_with("ies") {
+            let y: str = "${a[0u64..la - 3u64]}y"
+            if y == b { return true }
+        }
+        if lb >= 5u64 && b.ends_with("ies") {
+            let y: str = "${b[0u64..lb - 3u64]}y"
+            if y == a { return true }
+        }
+    }
+    false
+}
+
+fn ctx_match_weight(toks: [str], needle: str, vocab_ids: std.Map<str, u16>) -> f32 {
+    let punch_id: u64 = match vocab_ids.lookup_str(needle.clone()) {
+        .Some(id) => id.to_u64(),
+        .None => 0u64,
+    }
+    let best: f32 = 0.0f32
+    for i in 0..toks.len() {
+        if ctx_tok_matches(toks[i], needle) {
+            let live_lookup: Option<u16> = vocab_ids.lookup_str(toks[i].clone())
+            let idv: f32 = match live_lookup {
+                .Some(id) => {
+                    let x: u64 = id.to_u64()
+                    if x < 40u64 { continue }
+                    else if x > 800u64 { 800.0f32 } else { x.to_f32() }
+                },
+                .None => {
+                    if punch_id >= 40u64 {
+                        if punch_id > 800u64 { 800.0f32 } else { punch_id.to_f32() }
+                    } else { 800.0f32 }
+                },
+            }
+            let w: f32 = 1.0f32 + idv / 200.0f32
+            if w > best { best = w }
+        }
+    }
+    best
+}
+
+pub fn add_context_rank_features(
+    mut feats: Vec<u64>,
+    title: str,
+    beat: str,
+    state: str,
+    sess_label: str,
+    cand_label: str,
+    punch: str,
+    vocab_ids: std.Map<str, u16>,
+    generic: std.Set<str>,
+    dim: u64,
+) {
+    let title_c: Vec<str> = ctx_content(title)
+    let beat_c: Vec<str> = ctx_content(beat)
+    let state_c: Vec<str> = ctx_content(state)
+    let seen: Vec<str> = Vec.with_capacity(16u64)
+    let bcount: u64 = 0u64
+    let tcount: u64 = 0u64
+    let scount: u64 = 0u64
+    let bsum: f32 = 0.0f32
+    let tsum: f32 = 0.0f32
+    let ssum: f32 = 0.0f32
+    let specific: u64 = 0u64
+    let unknown: u64 = 0u64
+    let code: u64 = 0u64
+    let content: Vec<str> = ctx_content(punch)
+    for i in 0..content.len() {
+        let tok: str = content[i]
+        if seen.contains(tok.clone()) { continue }
+        seen.push(tok.clone())
+        if tok.contains("_") { code += 1u64 }
+        let wb: f32 = ctx_match_weight(beat_c, tok.clone(), vocab_ids)
+        if wb > 0.0f32 {
+            bcount += 1u64
+            bsum += wb
+            feats.push(feature_index("crm:b:${tok}", dim))
+            specific += 1u64
+            continue
+        }
+        let wt: f32 = ctx_match_weight(title_c, tok.clone(), vocab_ids)
+        if wt > 0.0f32 {
+            tcount += 1u64
+            tsum += wt
+            feats.push(feature_index("crm:t:${tok}", dim))
+            specific += 1u64
+            continue
+        }
+        let ws: f32 = ctx_match_weight(state_c, tok.clone(), vocab_ids)
+        if ws > 0.0f32 {
+            scount += 1u64
+            ssum += ws
+            feats.push(feature_index("crm:s:${tok}", dim))
+            specific += 1u64
+            continue
+        }
+        if !generic.contains(tok.clone()) {
+            unknown += 1u64
+            feats.push(feature_index("crm:n:${tok}", dim))
+        }
+    }
+    feats.push(feature_index("cr:bc:${if bcount > 5u64 { 5u64 } else { bcount }}", dim))
+    feats.push(feature_index("cr:tc:${if tcount > 5u64 { 5u64 } else { tcount }}", dim))
+    feats.push(feature_index("cr:sc:${if scount > 5u64 { 5u64 } else { scount }}", dim))
+    let bq: u64 = (bsum * 2.0f32).to_u64()
+    let tq: u64 = (tsum * 2.0f32).to_u64()
+    let sq: u64 = (ssum * 2.0f32).to_u64()
+    feats.push(feature_index("cr:bq:${if bq > 12u64 { 12u64 } else { bq }}", dim))
+    feats.push(feature_index("cr:tq:${if tq > 12u64 { 12u64 } else { tq }}", dim))
+    feats.push(feature_index("cr:sq:${if sq > 12u64 { 12u64 } else { sq }}", dim))
+    feats.push(feature_index("cr:spec:${if specific > 4u64 { 4u64 } else { specific }}", dim))
+    feats.push(feature_index("cr:unk:${if unknown > 4u64 { 4u64 } else { unknown }}", dim))
+    feats.push(feature_index("cr:code:${if code > 2u64 { 2u64 } else { code }}", dim))
+    feats.push(feature_index("cr:same:${if sess_label == cand_label { 1u64 } else { 0u64 }}", dim))
+    feats.push(feature_index("cr:lbl:${cand_label}", dim))
+}
+
+pub fn context_rank_score(
+    model: PunchRankModel,
+    title: str,
+    beat: str,
+    state: str,
+    sess_label: str,
+    cand_label: str,
+    punch: str,
+    vocab_ids: std.Map<str, u16>,
+    generic: std.Set<str>,
+) -> f32 {
+    let feats: Vec<u64> = Vec.with_capacity(160u64)
+    add_context_rank_features(mut feats, title, beat, state, sess_label, cand_label, punch, vocab_ids, generic, model.dim)
+    let acc: f32 = model.bias
+    for idx in feats {
+        acc += model.w[idx]
+    }
+    sigmoid(acc)
+}
+
+fn ctx_update(
+    mut model: PunchRankModel,
+    title: str,
+    beat: str,
+    state: str,
+    sess_label: str,
+    cand_label: str,
+    punch: str,
+    vocab_ids: std.Map<str, u16>,
+    generic: std.Set<str>,
+    y: f32,
+    weight: f32,
+    lr: f32,
+    wd: f32,
+) {
+    let feats: Vec<u64> = Vec.with_capacity(160u64)
+    add_context_rank_features(mut feats, title, beat, state, sess_label, cand_label, punch, vocab_ids, generic, model.dim)
+    let acc: f32 = model.bias
+    for idx in feats {
+        acc += model.w[idx]
+    }
+    let g: f32 = (sigmoid(acc) - y) * weight
+    model.bias = model.bias - lr * g
+    for idx in feats {
+        let w: f32 = model.w[idx]
+        model.w[idx] = w - lr * (g + wd * w)
+    }
+}
+
+fn load_vocab_maps(vocab_path: str) -> (std.Map<str, u16>, std.Set<str>) needs { std.sys.Fs } {
+    let vtext: str = std.sys.Fs.read_text(vocab_path) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = std.Map.new()
+    for i in 32u64..vocab.len() {
+        ids.insert_str_view(vocab[i].clone(), i.to_u16())
+    }
+    let generic: std.Set<str> = std.Set.new()
+    let glimit: u64 = if vocab.len() > 1500u64 { 1500u64 } else { vocab.len() }
+    if glimit > 32u64 {
+        for i in 32u64..glimit {
+            generic.insert(vocab[i].clone())
+        }
+    }
+    (ids, generic)
+}
+
+fn ctx_has_bt_match(title: str, beat: str, state: str, punch: str, vocab_ids: std.Map<str, u16>) -> bool {
+    let title_c: Vec<str> = ctx_content(title)
+    let beat_c: Vec<str> = ctx_content(beat)
+    let state_c: Vec<str> = ctx_content(state)
+    for tok in ctx_content(punch) {
+        if ctx_match_weight(beat_c, tok.clone(), vocab_ids) > 0.0f32
+            || ctx_match_weight(title_c, tok.clone(), vocab_ids) > 0.0f32
+            || ctx_match_weight(state_c, tok.clone(), vocab_ids) > 0.0f32 {
+            return true
+        }
+    }
+    false
+}
+
+pub fn train_context_ranker(
+    path: str,
+    vocab_path: str,
+    dim: u64,
+    epochs: u64,
+    seed: u64,
+) -> (PunchRankModel, PunchRankMetrics) needs { std.sys.Fs } {
+    let rows: Vec<PunchJudge> = load_punch_rows(path)
+    let maps: (std.Map<str, u16>, std.Set<str>) = load_vocab_maps(vocab_path)
+    let vocab_ids: std.Map<str, u16> = maps.0
+    let generic: std.Set<str> = maps.1
+    let train_idx: Vec<u64> = Vec.with_capacity(rows.len())
+    let eval_idx: Vec<u64> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        if rows[i].split == "eval" { eval_idx.push(i) } else { train_idx.push(i) }
+    }
+    let w: Vec<f32> = Vec.with_capacity(dim)
+    for _ in 0..dim { w.push(0.0f32) }
+    let model: PunchRankModel = PunchRankModel { dim, bias: 0.0f32, w }
+    let order: Vec<u64> = train_idx.clone()
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let base_lr: f32 = 0.12f32
+    let wd: f32 = 0.0001f32
+    for epoch in 0..epochs {
+        rng.shuffle(mut order)
+        let lr: f32 = base_lr * (1.0f32 - 0.8f32 * (epoch.to_f32() / epochs.to_f32()))
+        for oi in 0..order.len() {
+            let idx: u64 = order[oi]
+            let row: PunchJudge = rows[idx]
+            let fun: u64 = row.fun ?? 1u64
+            let pos: bool = fun >= 2u64
+            let y: f32 = if pos { 1.0f32 } else { 0.0f32 }
+            let wt: f32 = if pos { 2.5f32 } else { 1.0f32 }
+            let title: str = "${row.project} ${row.task}"
+            let state: str = "${row.project} ${row.task} ${row.ask} ${row.context} ${row.beat}"
+            if !pos || ctx_has_bt_match(title.clone(), row.beat.clone(), state.clone(), row.punchline.clone(), vocab_ids) {
+                ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), row.label.clone(), row.punchline.clone(), vocab_ids, generic, y, wt, lr, wd)
+            }
+            let offs: [u64; 3] = [37u64, 101u64, 211u64]
+            for off in offs {
+                let other: u64 = (idx + off) % rows.len()
+                if other != idx {
+                    let orow: PunchJudge = rows[other]
+                    if orow.punchline != row.punchline {
+                        ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), orow.label.clone(), orow.punchline.clone(), vocab_ids, generic, 0.0f32, 1.2f32, lr, wd)
+                    }
+                }
+            }
+        }
+    }
+    // eval
+    let ok: u64 = 0u64
+    let n: u64 = 0u64
+    let npos: u64 = 0u64
+    let nneg: u64 = 0u64
+    let pos_sum: f32 = 0.0f32
+    let neg_sum: f32 = 0.0f32
+    let mm_sum: f32 = 0.0f32
+    let mm_n: u64 = 0u64
+    let pos_scores: Vec<f32> = Vec.with_capacity(eval_idx.len())
+    let neg_scores: Vec<f32> = Vec.with_capacity(eval_idx.len() * 2u64)
+    for ei in 0..eval_idx.len() {
+        let idx: u64 = eval_idx[ei]
+        let row: PunchJudge = rows[idx]
+        let fun: u64 = row.fun ?? 1u64
+        let pos: bool = fun >= 2u64
+        let title: str = "${row.project} ${row.task}"
+        let state: str = "${row.project} ${row.task} ${row.ask} ${row.context} ${row.beat}"
+        let s: f32 = context_rank_score(model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), row.label.clone(), row.punchline.clone(), vocab_ids, generic)
+        if (s >= 0.5f32) == pos { ok += 1u64 }
+        n += 1u64
+        if pos { npos += 1u64; pos_sum += s; pos_scores.push(s) }
+        else { nneg += 1u64; neg_sum += s; neg_scores.push(s) }
+        let other: u64 = (idx + 37u64) % rows.len()
+        if other != idx {
+            let orow: PunchJudge = rows[other]
+            let ms: f32 = context_rank_score(model, title, row.beat, state, row.label, orow.label, orow.punchline, vocab_ids, generic)
+            mm_sum += ms; mm_n += 1u64; neg_scores.push(ms); nneg += 1u64
+        }
+    }
+    let wins: u64 = 0u64
+    let pairs: u64 = 0u64
+    for i in 0..pos_scores.len() {
+        for j in 0..neg_scores.len() {
+            pairs += 1u64
+            if pos_scores[i] > neg_scores[j] { wins += 1u64 }
+        }
+    }
+    let metrics: PunchRankMetrics = PunchRankMetrics {
+        acc: if n > 0u64 { ok.to_f64() / n.to_f64() } else { 0.0f64 },
+        auc: if pairs > 0u64 { wins.to_f64() / pairs.to_f64() } else { 0.0f64 },
+        pos_score: if npos > 0u64 { pos_sum / npos.to_f32() } else { 0.0f32 },
+        neg_score: if nneg > mm_n && nneg > 0u64 { neg_sum / (nneg - mm_n).to_f32() } else { 0.0f32 },
+        mismatch_score: if mm_n > 0u64 { mm_sum / mm_n.to_f32() } else { 0.0f32 },
+        slop_score: 0.0f32,
+    }
+    (model, metrics)
+}
+
+fn ctx_load_bank(path: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let out: Vec<(str, str)> = Vec.with_capacity(4096u64)
+    for line in raw.lines() {
+        let t1: u64 = line.find("\t") ?? line.len()
+        if t1 >= line.len() { continue }
+        let lab: str = line[0u64..t1].trim().clone()
+        let p: str = line[t1 + 1u64..line.len()].trim().clone()
+        if lab.len() > 0u64 && p.len() >= 8u64 { out.push((lab, p)) }
+    }
+    out
+}
+
+fn ctx_eval_grounded(punch: str, hay: str, generic: std.Set<str>, vocab_ids: std.Map<str, u16>) -> (bool, u64) {
+    if punch.len() < 8u64 || punch.len() > 280u64 { return (false, 0u64) }
+    if punch.contains("`") || punch.contains("http") || punch.contains("://") || punch.contains("|") || punch.contains("<") || punch.contains(">") { return (false, 0u64) }
+    let b: [u8] = punch
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] >= 48u8 && b[i] <= 57u8 {
+            let st: u64 = i
+            while i < b.len() && b[i] >= 48u8 && b[i] <= 57u8 { i += 1u64 }
+            let num: str = punch[st..i].clone()
+            if !hay.contains(num) { return (false, 0u64) }
+            continue
+        }
+        i += 1u64
+    }
+    let hay_c: Vec<str> = ctx_content(hay)
+    let punch_c: Vec<str> = ctx_content(punch)
+    if punch_c.len() < 3u64 { return (false, 0u64) }
+    let seen: Vec<str> = Vec.with_capacity(16u64)
+    let unknown: u64 = 0u64
+    let specific: u64 = 0u64
+    let matches: u64 = 0u64
+    for tok in punch_c {
+        if seen.contains(tok.clone()) { continue }
+        seen.push(tok.clone())
+        let matched: bool = false
+        for h in hay_c {
+            if ctx_tok_matches(tok.clone(), h.clone()) { matched = true; break }
+        }
+        if matched {
+            matches += 1u64
+            let is_spec: bool = match vocab_ids.lookup_str(tok.clone()) {
+                .Some(id) => id.to_u64() >= 120u64,
+                .None => true,
+            }
+            if is_spec { specific += 1u64 }
+            continue
+        }
+        if generic.contains(tok.clone()) { continue }
+        if tok.contains("_") { return (false, 0u64) }
+        unknown += 1u64
+        if unknown > 3u64 { return (false, 0u64) }
+    }
+    (specific >= 1u64, matches)
+}
+
+pub fn eval_context_selection(
+    model_path: str,
+    vocab_path: str,
+    bank_path: str,
+    fun_path: str,
+    eval_path: str,
+    threshold: f32,
+ ) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let model: PunchRankModel = load_punch_ranker(model_path)?
+    let fun_model: PunchRankModel = load_punch_ranker(fun_path)?
+    let maps: (std.Map<str, u16>, std.Set<str>) = load_vocab_maps(vocab_path)
+    let vocab_ids: std.Map<str, u16> = maps.0
+    let generic: std.Set<str> = maps.1
+    let bank: Vec<(str, str)> = ctx_load_bank(bank_path)
+    let rows: Vec<PunchJudge> = load_punch_rows(eval_path)
+    let n_rows: u64 = 0u64
+    let selected: u64 = 0u64
+    let grounded: u64 = 0u64
+    let funny_ok: u64 = 0u64
+    let match_sum: u64 = 0u64
+    let funny_sum: f32 = 0.0f32
+    let uncovered: u64 = 0u64
+    let uncovered_examples: Vec<str> = Vec.with_capacity(12u64)
+    for r in rows {
+        if r.split != "eval" || r.label == "progress" { continue }
+        n_rows += 1u64
+        let title: str = "${r.project} ${r.task}"
+        let state: str = "${r.project} ${r.task} ${r.ask} ${r.context} ${r.beat}"
+        let hay: str = "${title} ${r.beat} ${state}"
+        let best_s: f32 = -1.0f32
+        let best_p: str = ""
+        let best_m: u64 = 0u64
+        for entry in bank {
+            let p: str = entry.1
+            let g: (bool, u64) = ctx_eval_grounded(p.clone(), hay.clone(), generic, vocab_ids)
+            if !g.0 { continue }
+            let sc: f32 = context_rank_score(model, title.clone(), r.beat.clone(), state.clone(), r.label.clone(), entry.0.clone(), p.clone(), vocab_ids, generic)
+            if sc < threshold || sc <= best_s { continue }
+            best_s = sc
+            best_p = p.clone()
+            best_m = g.1
+        }
+        if best_s < 0.0f32 {
+            uncovered += 1u64
+            if uncovered_examples.len() < 8u64 {
+                uncovered_examples.push("${r.label}: ${r.task} / ${r.beat}")
+            }
+            continue
+        }
+        selected += 1u64
+        grounded += 1u64
+        match_sum += best_m
+        let fs: f32 = punch_rank_score(fun_model, hay, best_p)
+        funny_sum += fs
+        if fs >= 0.5f32 { funny_ok += 1u64 }
+    }
+    let n: u64 = if n_rows > 0u64 { n_rows } else { 1u64 }
+    let d: u64 = if selected > 0u64 { selected } else { 1u64 }
+    print_line("eval-context: ${n_rows} action eval rows; selected ${selected}/${n_rows} (${selected.to_f64() / n.to_f64()}); grounded ${grounded}; avg matched tokens ${match_sum.to_f32() / d.to_f32()}; funny avg ${funny_sum / d.to_f32()}; funny@0.5 ${funny_ok}/${selected}; uncovered ${uncovered}")?
+    for ex in uncovered_examples {
+        print_line("  uncovered: ${ex}")?
+    }
+}

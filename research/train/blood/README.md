@@ -179,6 +179,35 @@ Explored and not promoted:
 - expanded fun2 action-conditioned post pairs (`prep-post-pairs`, 1,423 train /
   219 eval) also did not produce a promotable GRU
 
+## Context-conditioned reranker (experiment, not promoted)
+
+A second tiny learned reranker (`train-context-ranker` / `eval-context-ranker`)
+scores bank candidates with morphological session-keyword features (title/beat/state
+match counts, rarity buckets, specific-match/unknown/code counts, same-label signal)
+trained on fun2 positives vs fun1 rows + 3 same-label mismatch negatives each.
+
+```sh
+./tweed_train train-context-ranker data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/context-ranker.bin 30 7
+./tweed_train eval-context-ranker data/comb/context-ranker.bin data/comb/punch-vocab.txt \
+  ../../../models/context-bank.tsv ../../../models/punch-ranker.bin \
+  ../../corpus/punch-combined-eval.jsonl 0.1
+```
+
+Held-out pair metrics: acc `0.748`, AUC `0.854`, pos `0.481`, neg `0.183`,
+mismatch `0.020`. Held-out action rubric (719 rows; includes the 12 states with no
+context-bank lexical match such as `.npmrc` finished and `V1 extracts` approval):
+
+- selected `641/719 (89.2%)`; grounded `641`
+- avg matched context tokens `1.41`
+- funny avg `0.629`; `funny@0.5` `410/641`
+- uncovered `78` (12 base no-lexical-match states + 66 state/threshold misses)
+
+It was **not promoted**: on live sessions it selected off-context but high-lexical
+lines (e.g. `there is no second slice in this loaf...` for the refactor question,
+`Screenshot the footer...` for enterprise readiness), while the shipped context-bank
+selector had higher held-out coverage `707/719 (98.3%)` and 10/10 live context-fit
+cards. The training/eval commands remain for the next learned-for-context iteration.
+
 ## Tiny distilled ranker + control head
 
 `train-ranker` learns from `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled

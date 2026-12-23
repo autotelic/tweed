@@ -1061,6 +1061,28 @@ fn run_eval_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoErr
     print_line("eval: ${rows.len()} states, ${total} candidates; pass ${passed}/${total} (${passed.to_f64() / denom.to_f64()}), avg score ${score_sum / denom.to_f32()}, avg best ${best_sum / n.to_f32()}, control mask ${ctrl_exact.to_f64() / denom.to_f64()}, slot ${ctrl_slots.to_f64() / (denom * 6u64).to_f64()}")?
 }
 
+fn run_eval_context_selection(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 6u64 {
+        print_line("eval-context-ranker needs <context-ranker.bin> <vocab.txt> <context-bank.tsv> <punch-ranker.bin> <eval.jsonl> [threshold]")?
+        return ()
+    }
+    let threshold: f32 = if args.len() > 6u64 { parse_f32(args[6], 0.5f32) } else { 0.5f32 }
+    eval_context_selection(args[1], args[2], args[3], args[4], args[5], threshold)?
+}
+
+fn run_train_context_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("train-context-ranker needs <pairs.jsonl> <vocab.txt> <out.bin> [epochs] [seed]")?
+        return ()
+    }
+    let epochs: u64 = if args.len() > 4u64 { parse_u64(args[4], 25u64) } else { 25u64 }
+    let seed: u64 = if args.len() > 5u64 { parse_u64(args[5], 7u64) } else { 7u64 }
+    let res: (PunchRankModel, PunchRankMetrics) = train_context_ranker(args[1], args[2], 8192u64, epochs, seed)
+    save_punch_ranker(args[3], res.0)?
+    let m: PunchRankMetrics = res.1
+    print_line("context-ranker: acc ${m.acc} auc ${m.auc}; pos ${m.pos_score} neg ${m.neg_score} mismatch ${m.mismatch_score}")?
+}
+
 fn run_train_punch_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
     if args.len() < 3u64 {
         print_line("train-punch-ranker needs <punchline-pairs.jsonl> <out.bin> [epochs] [seed]")?
@@ -1464,6 +1486,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         "train-ranker" => run_train_ranker(args)?,
         "train-ngram" => run_train_ngram(args)?,
         "train-punch-ranker" => run_train_punch_ranker(args)?,
+        "train-context-ranker" => run_train_context_ranker(args)?,
+        "eval-context-ranker" => run_eval_context_selection(args)?,
         "eval-ngram-p" => run_eval_ngram_p(args)?,
         "sample-ngram" => run_sample_ngram(args)?,
         "eval-ngram" => run_eval_ngram(args)?,
