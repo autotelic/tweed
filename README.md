@@ -30,8 +30,8 @@ and generated punchlines from the tiny 121 KB label-conditioned n-gram model
 (`models/ngram.bin`, trained on a safe-generic curriculum derived from the expanded
 action-conditioned teacher/candidate corpus). Generated punchlines are digit-safe,
 unsafe/truncated-filtered and grounded against the session before passing the dedicated
-punch-only ranker gate (`models/punch-ranker.bin`, held-out AUC 0.826); the best passing
-generated candidate becomes the primary writer for the card (currently 5/10 live action
+punch-only ranker gate (`models/punch-ranker.bin`, held-out AUC 0.817, 688/719 held-out action states pass); the best passing
+generated candidate becomes the primary writer for the card (currently 9/10 live action
 cards). When no generated candidate clears the gate the bridge falls back to retrieval,
 curated tags, or the grounded beat; repeated tags are avoided across the feed. Only action-requiring sessions are surfaced; progress-only
 sessions are dropped. Model candidates that fail the
