@@ -8,7 +8,7 @@ Built by `research/train/blood`:
 | `session-gru.bin` | 709 KB | session-state-conditioned word GRU (controls + post) |
 | `session-vocab.txt` | 14 KB | 2048-token vocab for the session GRU |
 | `punchline-bank.tsv` | 776 KB | train-split teacher punchlines: label, source state+beat, punchline |
-| `ngram.bin` | 746 KB | label-conditioned 4-gram/3-gram/2-gram/1-gram punchline generator (combined teacher/candidate corpus) |
+| `ngram.bin` | 121 KB | label-conditioned 4-gram/3-gram/2-gram/1-gram punchline generator (safe-generic curriculum) |
 | `punch-ranker.bin` | 32 KB | state+beat -> punchline gate/ranker |
 | `punch-vocab.txt` | 14 KB | 2048-token vocab for ngram / punchline models |
 
@@ -30,9 +30,12 @@ cp data/ranker.bin ../../../models/ranker.bin
 combined eval (1,219 rows, 719 action rows): acc 0.704, AUC 0.826, pos 0.465, neg 0.215,
 mismatch 0.130, slop 0.0003.
 
-`ngram.bin` is trained on the same combined train corpus (3,815 rows) with 2,048-token
-vocab. On 719 held-out action rows / 5,752 candidates: gate pass 2,048 (35.6%), states with
-at least one gate pass 663/719 (92.2%), avg best score 0.830.
+`ngram.bin` uses the combined 2,048-token vocab and is trained on the 375-row
+digit-free, top-1,500-vocabulary safe-generic curriculum (`research/corpus/punch-safe-train.jsonl`,
+7,761 contexts). On 719 held-out action rows / 5,752 candidates: gate pass 1,746 (30.4%),
+states with at least one gate pass 662/719 (92.1%), avg best score 0.784; main-rank
+whole-post pass 4,004/5,752 (69.6%). Live: generated ngram candidates are the primary writer
+on 5/10 action cards, all five coherent (previously 2/10).
 
 `session-gru.bin` is the 8,000-step session-conditioned GRU (hidden 80, emb 20, seq 48,
 EMA 0.997) trained on the 1,155 train / 219 eval judged session pairs (`prep-sessions-judged`).

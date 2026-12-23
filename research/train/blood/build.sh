@@ -25,7 +25,7 @@ mkdir -p data/punch-action
 mkdir -p data/post
 ./tweed_train prep-post-pairs ../../corpus/post-pairs.jsonl data/post
 ./tweed_train prep-pretrain data/punch/punch-vocab.txt ../../corpus/teacher-posts-all.txt data/punch/punch-pretrain-all.u16
-./tweed_train train-ngram ../../corpus/punch-combined-train.jsonl data/comb/punch-vocab.txt data/comb/ngram.bin
+./tweed_train train-ngram ../../corpus/punch-safe-train.jsonl data/comb/punch-vocab.txt data/comb/ngram.bin
 if [ -f ../../../models/session-gru.bin ] && [ -f ../../../models/session-vocab.txt ]; then
   ./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives.jsonl 300 0.8 3
 fi
