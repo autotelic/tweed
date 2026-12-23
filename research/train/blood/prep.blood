@@ -501,3 +501,73 @@ test "controls derive from handoff label" {
     let blocked: [bool; 6] = derive_controls("blocked")
     assert blocked[0] && blocked[1] && !blocked[2] && blocked[3] && blocked[4] && blocked[5]
 }
+
+@derive(std.Json)
+struct JudgedSessionRow {
+    label: str,
+    split: str,
+    project: str,
+    task: str,
+    ask: str,
+    context: str,
+    post: str,
+}
+
+pub fn run_prep_sessions_judged(path: str, out_dir: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let train: Vec<SessionPair> = Vec.with_capacity(1200u64)
+    let valid: Vec<SessionPair> = Vec.with_capacity(256u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        try {
+            let row: JudgedSessionRow = std.json.decode<JudgedSessionRow>(line)?
+            let pair: SessionPair = SessionPair {
+                label: row.label,
+                project: normalize_text(row.project),
+                task: normalize_text(row.task),
+                ask: normalize_text(row.ask),
+                context: normalize_text(row.context),
+                post: normalize_text(row.post),
+            }
+            if pair.post.len() == 0u64 { continue }
+            if row.split == "eval" {
+                valid.push(pair)
+            } else {
+                train.push(pair)
+            }
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+    }
+    let counts: std.Map<str, u64> = std.Map.new()
+    count_pair_tokens(mut counts, train)
+    let entries: Vec<(str, u64)> = counts.entries()
+    entries.sort_by(|a: (str, u64), b: (str, u64)| -> std.Ordering {
+        let by_count = b.1.cmp(a.1)
+        if by_count == .Equal { a.0.cmp(b.0) } else { by_count }
+    })
+    let vocab_size: u64 = 2048u64
+    let vocab: Vec<str> = Vec.with_capacity(vocab_size)
+    for _ in 0..vocab_size { vocab.push("<pad>") }
+    vocab[0] = "<unk>"
+    vocab[1] = "<sep>"
+    for slot in 0..6u64 {
+        vocab[ON_IDS[slot].to_u64()] = control_vocab_name(slot, true)
+        vocab[OFF_IDS[slot].to_u64()] = control_vocab_name(slot, false)
+    }
+    vocab[10] = "<eol>"
+    let next_id: u64 = WORD_START
+    for i in 0..entries.len() {
+        if next_id >= vocab_size { break }
+        vocab[next_id] = entries[i].0.clone()
+        next_id += 1u64
+    }
+    write_lines(std.path.join(out_dir, "session-vocab.txt"), vocab)?
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab_size {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    write_pair_stream(std.path.join(out_dir, "sessions-train.u16"), train, ids)?
+    write_pair_stream(std.path.join(out_dir, "sessions-valid.u16"), valid, ids)?
+    print_line("wrote ${train.len()} judged train pairs, ${valid.len()} valid pairs, vocab ${vocab_size} -> ${out_dir}")?
+}

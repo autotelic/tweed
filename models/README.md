@@ -9,15 +9,16 @@ Built by `research/train/blood`:
 | `session-vocab.txt` | 14 KB | 2048-token vocab for the session GRU |
 
 `ranker.bin` is trained on `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled
-rows) with mismatch negatives, AI-slop templates, and hard negatives sampled from
-`session-gru.bin`. Rebuild:
+rows) with mismatch negatives, AI-slop templates, and 400 hard negatives sampled from
+the shipped `session-gru.bin`. Eval: AUC 0.827, fun acc 0.553, control slot 0.756.
+Rebuild:
 
 ```sh
 cd research/train/blood
-./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives.jsonl 300 0.8 3
-./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7 data/gen-negatives.jsonl
+./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives80.jsonl 400 0.8 11
+./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7 data/gen-negatives80.jsonl
 cp data/ranker.bin ../../../models/ranker.bin
 ```
 
-`session-gru.bin` is the 4,000-step session-conditioned GRU trained on the 889/98
-`mlx-fun` train/valid pairs.
+`session-gru.bin` is the 8,000-step session-conditioned GRU (hidden 80, emb 20, seq 48,
+EMA 0.997) trained on the 1,155 train / 219 eval judged session pairs (`prep-sessions-judged`).

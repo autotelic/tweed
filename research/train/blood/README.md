@@ -56,8 +56,10 @@ cd research/train/blood
 ./tweed_train sample-gru gru.bin "" 10 140 0.7 3
 
 # session-state -> controls + post
-./tweed_train train-session data/sessions-train.u16 data/sessions-valid.u16 session.bin 4000 2 32 16 64 0.003 1 0.995
-./tweed_train sample-session session.bin data/session-vocab.txt "jig balance rollover review the fix the rollover timeout fix is green tests added" 5 50 0.7 3 40
+./tweed_train prep-sessions-judged ../../corpus/handoff-judged.jsonl data/judged
+./tweed_train train-session data/judged/sessions-train.u16 data/judged/sessions-valid.u16 data/judged/session.bin 8000 2 48 20 80 0.0025 1 0.997
+./tweed_train sample-session data/judged/session.bin data/judged/session-vocab.txt "jig balance rollover review the fix the rollover timeout fix is green tests added" 5 50 0.7 3 40
+./tweed_train eval-session data/judged/session.bin data/judged/session-vocab.txt data/ranker.bin ../../corpus/handoff-judged.jsonl 3 50 0.75 5 0.05
 ```
 
 `train-session` uses masked loss (header tokens are context only), linear warmup + decay
@@ -119,8 +121,15 @@ gradient-norm clipping.
 | word GRU hidden 64, emb 16, vocab 2048 | 181,440 | 8,000 | 73 s | 7.63 -> 3.73 |
 | word GRU hidden 80, emb 20, vocab 2048 | 231,088 | 20,000 | 229 s | 7.62 -> 3.86 |
 | session-conditioned GRU hidden 64, emb 16 | 181,440 | 1,000 | 35 s | 7.63 -> 3.70 |
-| session-conditioned GRU hidden 64, emb 16 | 181,440 | 4,000 | 138 s | 7.63 -> 3.59 |
-| ranker + control head (hashed linear) | ~229k f32 (~320 KB) | 30 epochs | 1.5 s | AUC 0.802, fun acc 0.566, control mask 0.493, slot 0.756 |
+| session-conditioned GRU hidden 64, emb 16 (mlx-fun) | 181,440 | 4,000 | 138 s | valid 3.59 |
+| session-conditioned GRU hidden 80, emb 20, seq 48 (judged) | 231,088 | 8,000 | 358 s | valid 4.02 (different eval set) |
+| ranker + control head (hashed linear, old GRU negatives) | ~229k f32 (~320 KB) | 30 epochs | 1.5 s | AUC 0.785, fun acc 0.548 |
+| ranker + control head (hard negatives from session80) | ~229k f32 (~320 KB) | 30 epochs | 1.5 s | AUC 0.827, fun acc 0.553, control mask 0.493, slot 0.756 |
+
+The 8k judged-data session GRU has higher ranker-scored best candidates in the eval harness
+(avg best 0.0020, 14/657 candidates pass 0.001) and is the model shipped in `models/`.
+The ranker gate still rejects most GRU samples on live sessions; deterministic grounded
+voicepack posts remain the safe fallback until the generator improves.
 
 The word model is a real step up: it produces grammatical handoff-post shapes
 (`nothing needed`, `review and merge`, `tests updated`) rather than character
