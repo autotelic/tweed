@@ -179,40 +179,49 @@ Explored and not promoted:
 - expanded fun2 action-conditioned post pairs (`prep-post-pairs`, 1,423 train /
   219 eval) also did not produce a promotable GRU
 
-## Context-conditioned reranker (rubric experiment, not promoted)
+## Context-conditioned reranker experiments (not promoted)
 
-A second tiny learned reranker (`train-context-ranker` / `eval-context-ranker`)
-scores bank candidates from title/beat/state keyword features plus lexical style.
-It is trained on a **rubric-labeled** target: context match weighted like the
-shipped selector (beat/title/state rarity-weighted matches) times the teacher fun
-label, with three same-label mismatch negatives per positive row.
+Two tiny learned rerankers were trained and rubric-evaluated in Blood, both trained
+only on train-split data:
+
+1. **Hashed rubric reranker** (`train-context-ranker`): morphological title/beat/state
+   keyword features + lexical style, rubric-labeled target = context-match quality ×
+   teacher fun label, three same-label mismatch negatives per positive row.
+   - Pair metrics: acc `0.596`, AUC `0.804`, pos `0.535`, neg `0.368`, mismatch `0.040`.
+   - Held-out rubric (`eval-context-ranker`, 719 action rows, including the 12 states
+     with no lexical bank match): selected `707/719 (98.3%)`, grounded `707`, avg
+     matched tokens `1.51`, funny avg `0.572`, `funny@0.5` `398/707`, uncovered `12`
+     (`.npmrc` finished / `V1 extracts` approval).
+2. **16-feature linear rubric reranker** (`train-context-linear`): real-valued rubric
+   features (context match q, beat/title/state sums/counts, specific/unknown, same label,
+   lexical form, fun-ranker score); trained with gradient descent on rubric targets.
+   - Pair metrics: acc `0.799`, AUC `0.923`, pos `0.551`, neg `0.229`, mismatch `0.041`.
+   - Held-out rubric: selected `707/719 (98.3%)`, avg matched tokens `1.13`, funny avg
+     `0.377`, uncovered `12`.
+   - Live exploration still picked off-context lines and was reverted.
+
+Commands:
 
 ```sh
 ./tweed_train train-context-ranker data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/context-ranker.bin 30 7
-./tweed_train eval-context-ranker data/comb/context-ranker.bin data/comb/punch-vocab.txt \
+./tweed_train train-context-linear data/comb/context-all.jsonl data/comb/punch-vocab.txt \
+  ../../../models/punch-ranker.bin data/comb/context-linear.bin 20 7
+./tweed_train eval-context-ranker data/comb/context-linear.bin data/comb/punch-vocab.txt \
   ../../../models/context-bank.tsv ../../../models/punch-ranker.bin \
   ../../corpus/punch-combined-eval.jsonl 0.25
 ```
 
-Held-out pair metrics: acc `0.596`, AUC `0.804`, pos `0.535`, neg `0.368`,
-mismatch `0.040`. Held-out action rubric (719 rows, including the 12 uncovered
-states):
-
-- selected `707/719 (98.3%)`; grounded `707`
-- avg matched context tokens `1.51`
-- funny avg `0.572`; `funny@0.5` `398/707`
-- uncovered `12` — the same `.npmrc` finished and `V1 extracts` approval states with
-  no lexical bank match (all other 707 action states selected)
-- compared with the shipped heuristic selector: same 707 coverage, higher average
-  matched tokens (1.51 vs 1.27) and measured funny proxy 0.572
-
-**Promotion test failed**: live sessions still produced off-context lines
-(e.g. `the rest of the pull request files still need domain-driven design...` for
-the refactor question, `Review and confirm it covers what you need...` for enterprise
-readiness, and `I spent the day putting the word OR between list items...` for Slack
-triage). Because the criterion required 10/10 live summaries without off-context
-lines, the reranker was not promoted and `models/context-ranker.bin` is intentionally
-not shipped. The shipped context-bank selector remains live at 10/10 context-fit cards.
+**Why neither was promoted:** the promotion gate required beating the bank selector on
+held-out funny/grounded rubric *and* 10/10 live context-fit cards. The hashed reranker
+matched bank coverage and improved avg matched tokens, but live still produced
+off-context lines (`the rest of the pull request files...` for the refactor question,
+`Review and confirm it covers what you need...` for enterprise readiness, `I spent the
+day putting the word OR between list items...` for Slack triage). The linear reranker
+had stronger pair AUC but weaker held-out matched-token/funny rubric and worse live
+fit. Both were left out of `models/`; the shipped context-bank selector remains live
+at 10/10 context-fit cards. The next promotion attempt needs **human/rubric-labeled
+candidate pairs on real opencode sessions** (not teacher-label proxies), including
+the 12 uncovered states, because automated teacher labels do not teach live context-fit.
 
 ## Tiny distilled ranker + control head
 

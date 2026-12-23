@@ -34,3 +34,4 @@ cat ../../corpus/punch-ranker-aug-train.jsonl ../../corpus/punch-combined-eval.j
 ./tweed_train train-punch-ranker data/comb/ranker-aug-all.jsonl data/comb/punch-ranker.bin 25 7
 cat ../../corpus/punch-combined-train.jsonl ../../corpus/punch-combined-eval.jsonl > data/comb/context-all.jsonl
 ./tweed_train train-context-ranker data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/context-ranker.bin 30 7
+./tweed_train train-context-linear data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/punch-ranker.bin data/comb/context-linear.bin 20 7

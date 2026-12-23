@@ -81,8 +81,8 @@ incomplete determiners/prepositions/conjunctions (plus number-word checks).
 `session-gru.bin` is the 8,000-step session-conditioned GRU (hidden 80, emb 20, seq 48,
 EMA 0.997) trained on the 1,155 train / 219 eval judged session pairs (`prep-sessions-judged`).
 
-A rubric-labeled learned context reranker was trained/evaluated in Blood
-(`train-context-ranker` / `eval-context-ranker`: held-out 707/719 states selected,
-avg matched tokens 1.51, funny avg 0.572, pair AUC 0.804) but not promoted because
-live selections still included off-context lines; `models/context-ranker.bin` is
-intentionally not shipped.
+Two learned context rerankers were trained/evaluated (`train-context-ranker`,
+`train-context-linear`; held-out 707/719 coverage, hashed reranker avg matched 1.51 /
+funny 0.572, linear pair AUC 0.923) but neither passed the live 10/10 context-fit
+promotion gate, so no reranker model is shipped. `models/context-bank.tsv` remains
+the live selector source.
