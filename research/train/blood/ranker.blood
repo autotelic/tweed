@@ -1,0 +1,471 @@
+namespace tweed_train
+
+// Tiny teacher-distilled scorer for tweed:
+//  - control head: pick one of the valid six-slot control masks from session state
+//  - rank head: score a candidate post for fun/faithfulness conditioned on state
+//
+// Teacher labels come from research/data/handoff-posts-v3.jsonl (judge reactions).
+// Features are hashed token/bigram/overlap indicators; the whole model is ~200-300 KB.
+
+@derive(std.Json)
+struct JudgeReaction {
+    fun: Option<u64> = .None,
+    concrete: Option<u64> = .None,
+}
+
+@derive(std.Json)
+struct HandoffRow {
+    label: str,
+    project: str,
+    task: str,
+    ask: str,
+    context: str,
+    post: str,
+    split: str,
+    reaction: Option<JudgeReaction> = .None,
+}
+
+pub struct RankModel {
+    pub dim: u64,
+    pub rank_dim: u64,
+    pub ctrl_bias: Vec<f32>,
+    pub ctrl_w: Vec<f32>,
+    pub rank_bias: f32,
+    pub rank_w: Vec<f32>,
+}
+
+pub struct RankMetrics {
+    pub control_mask_acc: f64,
+    pub control_slot_acc: f64,
+    pub fun_acc: f64,
+    pub auc: f64,
+    pub pos_score: f32,
+    pub neg_score: f32,
+    pub mismatch_score: f32,
+    pub slop_score: f32,
+}
+
+pub const CONTROL_DIM: u64 = 8192u64;
+pub const RANK_DIM: u64 = 32768u64;
+const SLOP_NEGATIVES: [str; 12] = [
+    "the agent is working on the task and will provide an update soon.",
+    "progress update: things are moving forward and should be done shortly.",
+    "last turn: working on it.",
+    "the coding agent completed some work and is ready for the next step.",
+    "here is a summary of the changes made to the repository.",
+    "the task has been completed successfully. let me know if you need anything else.",
+    "i have updated the files according to your request.",
+    "the implementation is in progress; more information will follow.",
+    "successfully resolved the issue and verified the changes.",
+    "this has been a productive session with several improvements made.",
+    "everything is on track and no further action is required at this time.",
+    "the assistant reviewed the codebase and made the necessary adjustments.",
+];
+
+fn lower_str(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+    }
+    std.text.from_utf8_lossy(std.bytes.Bytes.into_vec(move out))
+}
+
+@overflow(wrap)
+fn fnv1a(s: str) -> u64 {
+    let h: u64 = 1469598103934665603u64
+    for i in 0..s.len() {
+        h = h ^ s.byte(i).to_u64()
+        h = h * 1099511628211u64
+    }
+    h
+}
+
+fn feature_index(key: str, dim: u64) -> u64 {
+    fnv1a(key) % dim
+}
+
+fn state_text(row: HandoffRow) -> str {
+    "${row.project} ${row.task} ${row.ask} ${row.context}"
+}
+
+fn add_state_features(mut feats: Vec<u64>, state: str, dim: u64) {
+    let low: str = lower_str(state)
+    let toks: Vec<str> = tokenize_line(low)
+    let prev: str = ""
+    for i in 0..toks.len() {
+        let tok: str = toks[i]
+        feats.push(feature_index("s:${tok}", dim))
+        if i > 0u64 {
+            feats.push(feature_index("sb:${prev}_${tok}", dim))
+        }
+        prev = tok.clone()
+    }
+    let bucket: u64 = if toks.len() > 120u64 { 120u64 / 10u64 } else { toks.len() / 10u64 }
+    feats.push(feature_index("slen:${bucket}", dim))
+}
+
+fn add_post_features(mut feats: Vec<u64>, state: str, post: str, dim: u64) {
+    let low_state: str = lower_str(state)
+    let low_post: str = lower_str(post)
+    let state_toks: Vec<str> = tokenize_line(low_state)
+    let post_toks: Vec<str> = tokenize_line(low_post)
+    let st: std.Set<str> = std.Set.new()
+    for tok in state_toks {
+        st.insert(tok.clone())
+    }
+    let prev: str = ""
+    let overlap: u64 = 0u64
+    let digits: bool = false
+    let first_lower: bool = false
+    if low_post.len() > 0u64 {
+        let b: u8 = low_post.byte(0u64)
+        first_lower = b >= 97u8 && b <= 122u8
+    }
+    for i in 0..post_toks.len() {
+        let tok: str = post_toks[i]
+        feats.push(feature_index("p:${tok}", dim))
+        if i > 0u64 {
+            feats.push(feature_index("pb:${prev}_${tok}", dim))
+        }
+        if st.contains(tok.clone()) {
+            overlap += 1u64
+            feats.push(feature_index("ov:${tok}", dim))
+        }
+        for j in 0..tok.len() {
+            let b: u8 = tok.byte(j)
+            if b >= 48u8 && b <= 57u8 {
+                digits = true
+                break
+            }
+        }
+        prev = tok.clone()
+    }
+    let plen: u64 = post.len()
+    feats.push(feature_index("plen:${plen / 40u64}", dim))
+    feats.push(feature_index("ptoks:${post_toks.len() / 8u64}", dim))
+    feats.push(feature_index("ovc:${if overlap > 10u64 { 10u64 } else { overlap }}", dim))
+    let ratio: u64 = if post_toks.len() > 0u64 { (overlap * 10u64) / post_toks.len() } else { 0u64 }
+    feats.push(feature_index("ovr:${ratio}", dim))
+    if digits {
+        feats.push(feature_index("hasdigit:1", dim))
+    }
+    if first_lower {
+        feats.push(feature_index("firstlower:1", dim))
+    }
+    if post.ends_with(".") {
+        feats.push(feature_index("endsdot:1", dim))
+    }
+    if post.contains("!") || post.contains("?") {
+        feats.push(feature_index("punct:1", dim))
+    }
+    if post_toks.len() >= 12u64 {
+        feats.push(feature_index("longpost:1", dim))
+    }
+}
+
+fn sigmoid(x: f32) -> f32 {
+    1.0f32 / (1.0f32 + std.f32.exp(-x))
+}
+
+fn state_logits(model: RankModel, state: str) -> [f32; 6] {
+    let feats: Vec<u64> = Vec.with_capacity(160u64)
+    add_state_features(mut feats, state, model.dim)
+    let out: [f32; 6] = [model.ctrl_bias[0], model.ctrl_bias[1], model.ctrl_bias[2], model.ctrl_bias[3], model.ctrl_bias[4], model.ctrl_bias[5]]
+    for slot in 0..6u64 {
+        let acc: f32 = out[slot]
+        let base: u64 = slot * model.dim
+        for idx in feats {
+            acc += model.ctrl_w[base + idx]
+        }
+        out[slot] = acc
+    }
+    out
+}
+
+pub fn predict_controls(model: RankModel, state: str) -> [bool; 6] {
+    let logits: [f32; 6] = state_logits(model, state)
+    let best: [bool; 6] = CONTROL_PATTERNS[0]
+    let best_score: f32 = -1000000000.0f32
+    for p in 0..6u64 {
+        let pat: [bool; 6] = CONTROL_PATTERNS[p]
+        let acc: f32 = 0.0f32
+        for slot in 0..6u64 {
+            if pat[slot] {
+                acc += logits[slot]
+            }
+        }
+        if acc > best_score {
+            best_score = acc
+            best = pat
+        }
+    }
+    best
+}
+
+pub fn score_candidate(model: RankModel, state: str, post: str) -> f32 {
+    let feats: Vec<u64> = Vec.with_capacity(180u64)
+    add_post_features(mut feats, state, post, model.rank_dim)
+    let acc: f32 = model.rank_bias
+    for idx in feats {
+        acc += model.rank_w[idx]
+    }
+    sigmoid(acc)
+}
+
+fn load_rows(path: str) -> Vec<HandoffRow> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let rows: Vec<HandoffRow> = Vec.with_capacity(1400u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 {
+            continue
+        }
+        try {
+            let row: HandoffRow = std.json.decode<HandoffRow>(line)?
+            rows.push(row)
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+    }
+    rows
+}
+
+pub fn train_ranker(
+    path: str,
+    dim: u64,
+    rank_dim: u64,
+    epochs: u64,
+    seed: u64,
+) -> (RankModel, RankMetrics) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let rows: Vec<HandoffRow> = load_rows(path)?
+    let train_idx: Vec<u64> = Vec.with_capacity(rows.len())
+    let eval_idx: Vec<u64> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        let row: HandoffRow = rows[i]
+        if row.split == "eval" {
+            eval_idx.push(i)
+        } else {
+            train_idx.push(i)
+        }
+    }
+    let model: RankModel = RankModel {
+        dim,
+        rank_dim,
+        ctrl_bias: Vec.with_capacity(6u64),
+        ctrl_w: Vec.with_capacity(6u64 * dim),
+        rank_bias: 0.0f32,
+        rank_w: Vec.with_capacity(rank_dim),
+    }
+    for _ in 0..6u64 {
+        model.ctrl_bias.push(0.0f32)
+    }
+    for _ in 0..6u64 * dim {
+        model.ctrl_w.push(0.0f32)
+    }
+    for _ in 0..rank_dim {
+        model.rank_w.push(0.0f32)
+    }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let order: Vec<u64> = train_idx.clone()
+
+    // --- control head: 6 binary logistic outputs over state features ---
+    let ctrl_lr: f32 = 0.12f32
+    let ctrl_wd: f32 = 0.00001f32
+    for epoch in 0..epochs {
+        rng.shuffle(mut order)
+        let lr: f32 = ctrl_lr * (1.0f32 - 0.8f32 * (epoch.to_f32() / epochs.to_f32()))
+        for oi in 0..order.len() {
+            let row: HandoffRow = rows[order[oi]]
+            let state: str = state_text(row)
+            let feats: Vec<u64> = Vec.with_capacity(160u64)
+            add_state_features(mut feats, state, dim)
+            let labels: [bool; 6] = derive_controls(row.label)
+            for slot in 0..6u64 {
+                let base: u64 = slot * dim
+                let acc: f32 = model.ctrl_bias[slot]
+                for idx in feats {
+                    acc += model.ctrl_w[base + idx]
+                }
+                let y: f32 = if labels[slot] { 1.0f32 } else { 0.0f32 }
+                let g: f32 = sigmoid(acc) - y
+                model.ctrl_bias[slot] -= lr * g
+                for idx in feats {
+                    let w: f32 = model.ctrl_w[base + idx]
+                    model.ctrl_w[base + idx] = w - lr * (g + ctrl_wd * w)
+                }
+            }
+        }
+    }
+
+    // --- rank head: judged fun + mismatch + slop negatives ---
+    let rank_lr: f32 = 0.08f32
+    let rank_wd: f32 = 0.00001f32
+    for epoch in 0..epochs {
+        rng.shuffle(mut order)
+        let lr: f32 = rank_lr * (1.0f32 - 0.8f32 * (epoch.to_f32() / epochs.to_f32()))
+        for oi in 0..order.len() {
+            let idx: u64 = order[oi]
+            let row: HandoffRow = rows[idx]
+            let state: str = state_text(row)
+            let fun: u64 = if row.reaction is .Some(r) { r.fun ?? 1u64 } else { 1u64 }
+            let y_good: f32 = if fun >= 2u64 { 1.0f32 } else { 0.0f32 }
+            let pos_weight: f32 = if y_good > 0.5f32 { 3.0f32 } else { 1.0f32 }
+            rank_update(mut model, state, row.post.clone(), y_good, pos_weight, lr, rank_wd)
+            // mismatched post negative
+            let other: u64 = (idx + 37u64) % rows.len()
+            if other != idx {
+                rank_update(mut model, state.clone(), rows[other].post.clone(), 0.0f32, 0.5f32, lr, rank_wd)
+            }
+            // generic AI-slop negative
+            let slop: str = SLOP_NEGATIVES[idx % 12u64]
+            rank_update(mut model, state, slop.clone(), 0.0f32, 0.4f32, lr, rank_wd)
+        }
+    }
+
+    // --- eval ---
+    let ctrl_exact: u64 = 0u64
+    let ctrl_slots: u64 = 0u64
+    let ctrl_n: u64 = 0u64
+    let fun_ok: u64 = 0u64
+    let fun_n: u64 = 0u64
+    let pos_scores: Vec<f32> = Vec.with_capacity(eval_idx.len())
+    let neg_scores: Vec<f32> = Vec.with_capacity(eval_idx.len() * 3u64)
+    let mismatch_sum: f32 = 0.0f32
+    let slop_sum: f32 = 0.0f32
+    let mismatch_n: u64 = 0u64
+    let slop_n: u64 = 0u64
+    for ei in 0..eval_idx.len() {
+        let idx: u64 = eval_idx[ei]
+        let row: HandoffRow = rows[idx]
+        let state: str = state_text(row)
+        let target: [bool; 6] = derive_controls(row.label)
+        let picked: [bool; 6] = predict_controls(model, state)
+        ctrl_n += 1u64
+        let same: bool = true
+        for slot in 0..6u64 {
+            if picked[slot] == target[slot] {
+                ctrl_slots += 1u64
+            } else {
+                same = false
+            }
+        }
+        if same {
+            ctrl_exact += 1u64
+        }
+        let fun: u64 = if row.reaction is .Some(r) { r.fun ?? 1u64 } else { 1u64 }
+        let s: f32 = score_candidate(model, state.clone(), row.post.clone())
+        let is_pos: bool = fun >= 2u64
+        if (s >= 0.5f32) == is_pos {
+            fun_ok += 1u64
+        }
+        fun_n += 1u64
+        if is_pos {
+            pos_scores.push(s)
+        } else {
+            neg_scores.push(s)
+        }
+        let other: u64 = (idx + 37u64) % rows.len()
+        if other != idx {
+            let ms: f32 = score_candidate(model, state.clone(), rows[other].post.clone())
+            mismatch_sum += ms
+            mismatch_n += 1u64
+            neg_scores.push(ms)
+        }
+        let slop: str = SLOP_NEGATIVES[idx % 12u64]
+        let ss: f32 = score_candidate(model, state.clone(), slop)
+        slop_sum += ss
+        slop_n += 1u64
+        neg_scores.push(ss)
+    }
+    let pos_sum: f32 = 0.0f32
+    for s in pos_scores {
+        pos_sum += s
+    }
+    let neg_sum: f32 = 0.0f32
+    for s in neg_scores {
+        neg_sum += s
+    }
+    // AUC: P(pos > neg) over all pairs.
+    let wins: u64 = 0u64
+    let pairs: u64 = 0u64
+    for i in 0..pos_scores.len() {
+        for j in 0..neg_scores.len() {
+            pairs += 1u64
+            if pos_scores[i] > neg_scores[j] {
+                wins += 1u64
+            }
+        }
+    }
+    let metrics: RankMetrics = RankMetrics {
+        control_mask_acc: ctrl_exact.to_f64() / ctrl_n.to_f64(),
+        control_slot_acc: ctrl_slots.to_f64() / (ctrl_n * 6u64).to_f64(),
+        fun_acc: fun_ok.to_f64() / fun_n.to_f64(),
+        auc: if pairs > 0u64 { wins.to_f64() / pairs.to_f64() } else { 0.0f64 },
+        pos_score: if pos_scores.len() > 0u64 { pos_sum / pos_scores.len().to_f32() } else { 0.0f32 },
+        neg_score: if neg_scores.len() > 0u64 { neg_sum / neg_scores.len().to_f32() } else { 0.0f32 },
+        mismatch_score: if mismatch_n > 0u64 { mismatch_sum / mismatch_n.to_f32() } else { 0.0f32 },
+        slop_score: if slop_n > 0u64 { slop_sum / slop_n.to_f32() } else { 0.0f32 },
+    }
+    (model, metrics)
+}
+
+fn rank_update(mut model: RankModel, state: str, post: str, y: f32, weight: f32, lr: f32, wd: f32) {
+    let feats: Vec<u64> = Vec.with_capacity(180u64)
+    add_post_features(mut feats, state, post, model.rank_dim)
+    let acc: f32 = model.rank_bias
+    for idx in feats {
+        acc += model.rank_w[idx]
+    }
+    let g: f32 = (sigmoid(acc) - y) * weight
+    model.rank_bias = model.rank_bias - lr * g
+    for idx in feats {
+        let w: f32 = model.rank_w[idx]
+        model.rank_w[idx] = w - lr * (g + wd * w)
+    }
+}
+
+pub fn save_ranker(path: str, model: RankModel) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64 + (6u64 * model.dim + model.rank_dim + 7u64) * 4u64)
+    out.push_bytes([84u8, 87u8, 82u8, 75u8])
+    out.push_byte(1u8)
+    out.push_u64_le(model.dim)
+    out.push_u64_le(model.rank_dim)
+    for b in model.ctrl_bias {
+        out.push_u32_le(b.to_bits())
+    }
+    for w in model.ctrl_w {
+        out.push_u32_le(w.to_bits())
+    }
+    out.push_u32_le(model.rank_bias.to_bits())
+    for w in model.rank_w {
+        out.push_u32_le(w.to_bits())
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}
+
+pub fn load_ranker(path: str) -> RankModel needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    assert raw.len() >= 21u64
+    assert raw[0] == 84u8 && raw[1] == 87u8 && raw[2] == 82u8 && raw[3] == 75u8
+    let dim: u64 = read_u64_le(raw, 5u64)
+    let rank_dim: u64 = read_u64_le(raw, 13u64)
+    let need: u64 = 21u64 + (6u64 * dim + rank_dim + 7u64) * 4u64
+    assert raw.len() >= need
+    let at: u64 = 21u64
+    let ctrl_bias: Vec<f32> = Vec.with_capacity(6u64)
+    for i in 0..6u64 {
+        ctrl_bias.push(std.f32.from_bits(read_u32_le(raw, at + i * 4u64)))
+    }
+    let ctrl_w: Vec<f32> = Vec.with_capacity(6u64 * dim)
+    let ctrl_at: u64 = at + 24u64
+    for i in 0..6u64 * dim {
+        ctrl_w.push(std.f32.from_bits(read_u32_le(raw, ctrl_at + i * 4u64)))
+    }
+    let rb_at: u64 = ctrl_at + 6u64 * dim * 4u64
+    let rank_bias: f32 = std.f32.from_bits(read_u32_le(raw, rb_at))
+    let rank_w: Vec<f32> = Vec.with_capacity(rank_dim)
+    for i in 0..rank_dim {
+        rank_w.push(std.f32.from_bits(read_u32_le(raw, rb_at + 4u64 + i * 4u64)))
+    }
+    RankModel { dim, rank_dim, ctrl_bias, ctrl_w, rank_bias, rank_w }
+}

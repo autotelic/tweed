@@ -677,6 +677,92 @@ fn run_sample_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoE
     }
 }
 
+fn run_train_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 3u64 {
+        print_line("train-ranker needs <handoff.jsonl> <out.bin> [epochs] [seed]")?
+        return ()
+    }
+    let epochs: u64 = if args.len() > 3u64 { parse_u64(args[3], 12u64) } else { 12u64 }
+    let seed: u64 = if args.len() > 4u64 { parse_u64(args[4], 7u64) } else { 7u64 }
+    let result: (RankModel, RankMetrics) = train_ranker(args[1], CONTROL_DIM, RANK_DIM, epochs, seed)?
+    let model: RankModel = result.0
+    let m: RankMetrics = result.1
+    save_ranker(args[2], model)?
+    print_line("ranker: control mask ${m.control_mask_acc} slot ${m.control_slot_acc} fun ${m.fun_acc} auc ${m.auc}")?
+    print_line("scores: pos ${m.pos_score} neg ${m.neg_score} mismatch ${m.mismatch_score} slop ${m.slop_score}")?
+}
+
+fn run_rank_candidate(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("rank needs <ranker.bin> <state> <candidate>")?
+        return ()
+    }
+    let model: RankModel = load_ranker(args[1])?
+    let score: f32 = score_candidate(model, args[2], args[3])
+    let controls: [bool; 6] = predict_controls(model, args[2])
+    let names: [str; 6] = ["reply", "continue", "approve", "open", "hold", "fork"]
+    let active: str = ""
+    for slot in 0..6u64 {
+        if controls[slot] {
+            if active.len() > 0u64 { active.push(",") }
+            active.push(names[slot])
+        }
+    }
+    print_line("score: ${score}")?
+    print_line("controls: ${active}")?
+}
+
+fn run_sample_ranked(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 5u64 {
+        print_line("sample-ranked needs <gru.bin> <vocab> <ranker.bin> <prompt> [n] [max] [temp] [seed] [top_k] [threshold]")?
+        return ()
+    }
+    let cfg: GruConfig = gru_config_from_model(args[1])?
+    let params: Vec<f32> = load_gru(args[1])?
+    let vtext: str = std.sys.Fs.read_text(args[2])?
+    let vocab: Vec<str> = vtext.lines()
+    let model: RankModel = load_ranker(args[3])?
+    let prompt: str = args[4]
+    let ids: std.Map<str, u16> = vocab_index(vocab)
+    let prompt_tokens: Vec<u16> = Vec.with_capacity(64u64)
+    for tok in tokenize_line(prompt) {
+        prompt_tokens.push(ids.lookup_str(tok.clone()) ?? 0u16)
+    }
+    prompt_tokens.push(SEP_ID)
+    let n: u64 = if args.len() > 5u64 { parse_u64(args[5], 8u64) } else { 8u64 }
+    let max_new: u64 = if args.len() > 6u64 { parse_u64(args[6], 50u64) } else { 50u64 }
+    let temp: f32 = if args.len() > 7u64 { parse_f32(args[7], 0.75f32) } else { 0.75f32 }
+    let seed: u64 = if args.len() > 8u64 { parse_u64(args[8], 3u64) } else { 3u64 }
+    let top_k: u64 = if args.len() > 9u64 { parse_u64(args[9], 40u64) } else { 40u64 }
+    let threshold: f32 = if args.len() > 10u64 { parse_f32(args[10], 0.0001f32) } else { 0.0001f32 }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let best_score: f32 = -1.0f32
+    let best_controls: Vec<u16> = Vec.with_capacity(6u64)
+    let best_post: Vec<u8> = Vec.with_capacity(64u64)
+    for _ in 0..n {
+        let out: (Vec<u16>, Vec<u16>) = gru_generate_controlled(cfg, params, prompt_tokens, max_new, temp, top_k, mut rng)
+        let text: Vec<u8> = decode_tokens(out.1, vocab)
+        let post_text: str = std.text.from_utf8_lossy(text.clone())
+        let score: f32 = score_candidate(model, prompt, post_text)
+        if score > best_score {
+            best_score = score
+            best_controls = out.0
+            best_post = text
+        }
+    }
+    print_line("controls: ${controls_text(best_controls)}")?
+    print_line("score: ${best_score}")?
+    if best_score >= threshold {
+        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(best_post.len() + 7u64)
+        out.push_str("post: ")
+        out.push_bytes(best_post)
+        out.push_byte(10u8)
+        std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
+    } else {
+        print_line("gated: no candidate passed threshold ${threshold}")?
+    }
+}
+
 fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let args: Vec<str> = std.os.args()
     if args.len() < 1u64 {
@@ -922,6 +1008,9 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         "prep-sessions" => run_prep_sessions_cli(args)?,
         "train-session" => run_train_session(args)?,
         "sample-session" => run_sample_session(args)?,
+        "train-ranker" => run_train_ranker(args)?,
+        "rank" => run_rank_candidate(args)?,
+        "sample-ranked" => run_sample_ranked(args)?,
         _ => {
             print_line("unknown command: ${cmd}")?
         },

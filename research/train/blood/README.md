@@ -6,6 +6,8 @@ It reads the Anomaly tweet corpus plus the fun handoff posts and trains either:
 - a byte-level GRU (`train-gru` / `sample-gru`), or
 - a word/punctuation-token GRU with a 2048-token vocabulary (`train-wgru` / `sample-wgru`),
 - a session-state-conditioned word GRU that predicts controls + post (`train-session` / `sample-session`),
+- a tiny teacher-distilled 6-control classifier + fun/faithfulness ranker (`train-ranker`,
+  `rank`, `sample-ranked`),
 - plus the original fixed-window byte MLP (`train` / `sample`) kept for comparison.
 
 Corpus preparation and tokenization are also Blood (`prep.blood`); there is no
@@ -62,6 +64,28 @@ cd research/train/blood
 LR, and EMA shadow weights. `sample-session` predicts each of the six control slots by
 comparing the on/off logits, then samples the post until `<eol>`.
 
+## Tiny distilled ranker + control head
+
+`train-ranker` learns from `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled
+state -> post rows, eval split by row):
+
+- **control head**: 6 binary logistic outputs over hashed state tokens/bigrams; at
+  inference it picks the best of the six valid control masks (never an invalid mask)
+- **rank head**: logistic score over state+post feature hashes: post tokens/bigrams,
+  overlap tokens between state and post, length, digit/punctuation/voice buckets
+- negatives: judged `fun=1` posts, mismatched posts paired with the wrong state, and a
+  bank of generic AI-slop templates
+- saved model is ~320 KB: `data/ranker.bin`
+
+```sh
+./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7
+./tweed_train rank data/ranker.bin "<state>" "<candidate post>"
+./tweed_train sample-ranked session4k.bin data/session-vocab.txt data/ranker.bin "<state>" 8 50 0.75 3 40 0.0001
+```
+
+`sample-ranked` generates N candidates, scores each, keeps the best, and gates the
+winner unless its score passes the threshold.
+
 Argument orders:
 
 ```
@@ -95,6 +119,7 @@ gradient-norm clipping.
 | word GRU hidden 80, emb 20, vocab 2048 | 231,088 | 20,000 | 229 s | 7.62 -> 3.86 |
 | session-conditioned GRU hidden 64, emb 16 | 181,440 | 1,000 | 35 s | 7.63 -> 3.70 |
 | session-conditioned GRU hidden 64, emb 16 | 181,440 | 4,000 | 138 s | 7.63 -> 3.59 |
+| ranker + control head (hashed linear) | ~229k f32 (~320 KB) | 30 epochs | 1.5 s | AUC 0.802, fun acc 0.566, control mask 0.493, slot 0.756 |
 
 The word model is a real step up: it produces grammatical handoff-post shapes
 (`nothing needed`, `review and merge`, `tests updated`) rather than character
@@ -107,6 +132,8 @@ not just lower cross-entropy.
 
 - `main.blood` — MLP, GRU CLI commands, shared softmax/sampling/token decoding.
 - `gru.blood` — GRU forward, BPTT backward, Adam, line-based training, generation.
+- `ranker.blood` — Blood control classifier + fun/faithfulness ranker, save/load, scoring.
+- `ranker_tests.blood` — ranker/control tests.
 - `prep.blood` — Blood corpus prep, tokenizer, and session-pair dataset builder.
 - `main_tests.blood`, `gru_tests.blood` — MLP/GRU/tokenizer tests, including a
   finite-difference gradient check for the GRU.

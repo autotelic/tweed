@@ -1,0 +1,45 @@
+namespace tweed_train
+
+fn rank_test_model(dim: u64, rank_dim: u64, ctrl_bias: [f32; 6]) -> RankModel {
+    let bias: Vec<f32> = Vec.with_capacity(6u64)
+    for b in ctrl_bias {
+        bias.push(b)
+    }
+    let ctrl_w: Vec<f32> = Vec.with_capacity(6u64 * dim)
+    for _ in 0..6u64 * dim {
+        ctrl_w.push(0.0f32)
+    }
+    let rank_w: Vec<f32> = Vec.with_capacity(rank_dim)
+    for _ in 0..rank_dim {
+        rank_w.push(0.0f32)
+    }
+    RankModel {
+        dim,
+        rank_dim,
+        ctrl_bias: bias,
+        ctrl_w,
+        rank_bias: 0.0f32,
+        rank_w,
+    }
+}
+
+test "ranker picks the best valid control pattern" {
+    let model: RankModel = rank_test_model(8u64, 8u64, [0.5f32, 0.5f32, 0.5f32, 0.5f32, 0.5f32, -0.5f32])
+    let picked: [bool; 6] = predict_controls(model, "the build is green and ready to approve")
+    assert picked == CONTROL_PATTERNS[1]
+}
+
+test "zero ranker scores every candidate 0.5" {
+    let model: RankModel = rank_test_model(16u64, 16u64, [0.0f32; 6])
+    assert score_candidate(model, "jig cache migration", "the cache table migration is green") == 0.5f32
+    assert lower_str("JIG Cache") == "jig cache"
+}
+
+test "hashes and control labels are deterministic" {
+    assert fnv1a("tweed") == fnv1a("tweed")
+    assert fnv1a("tweed") != fnv1a("twee")
+    let approval: [bool; 6] = derive_controls("approval")
+    assert approval == CONTROL_PATTERNS[1]
+    let progress: [bool; 6] = derive_controls("progress")
+    assert progress == CONTROL_PATTERNS[5]
+}

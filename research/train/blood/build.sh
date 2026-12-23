@@ -14,3 +14,4 @@ mkdir -p data
 if [ -f ../../data/mlx-fun/train.jsonl ] && [ -f ../../data/mlx-fun/valid.jsonl ]; then
   ./tweed_train prep-sessions ../../data/mlx-fun/train.jsonl ../../data/mlx-fun/valid.jsonl data
 fi
+./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7
