@@ -1,0 +1,318 @@
+namespace tweed_train
+
+// Tiny label-conditioned word trigram model for punchlines.
+// Learned counts from train-split teacher punchlines, stored as a compact
+// open-addressed-style list of (context key -> top 4 next tokens).
+
+@derive(std.Json)
+struct NgRow {
+    label: str,
+    split: str,
+    punchline: str,
+}
+
+const NG_EOS: u16 = 1u16
+
+fn ng_label_idx(label: str) -> u64 {
+    match label {
+        "question" => 0u64,
+        "approval" => 1u64,
+        "blocked" => 2u64,
+        "failure" => 3u64,
+        "finished" => 4u64,
+        "progress" => 5u64,
+        _ => 5u64,
+    }
+}
+
+fn ng_tri_key(label: u64, a: u64, b: u64) -> u64 {
+    (1u64 << 63u64) | (label << 22u64) | (a << 11u64) | b
+}
+
+fn ng_bi_key(label: u64, a: u64) -> u64 {
+    (1u64 << 62u64) | (label << 11u64) | a
+}
+
+fn ng_uni_key(label: u64) -> u64 {
+    (1u64 << 61u64) | label
+}
+
+fn ng_quad_key(label: u64, p3: u64, p2: u64, p1: u64) -> u64 {
+    (1u64 << 60u64) | (label << 33u64) | (p3 << 22u64) | (p2 << 11u64) | p1
+}
+
+struct NgCount {
+    key: u64,
+    next: u16,
+    count: u64,
+}
+
+pub fn ng_train(pairs_path: str, vocab_path: str, out_path: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let vtext: str = std.sys.Fs.read_text(vocab_path) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab.len() {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    let raw: str = std.sys.Fs.read_text(pairs_path) ?? ""
+    let entries: Vec<NgCount> = Vec.with_capacity(65536u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        let row: NgRow = try {
+            std.json.decode<NgRow>(line)?
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+        if row.split == "eval" { continue }
+        let li: u64 = ng_label_idx(row.label)
+        let toks: Vec<str> = tokenize_line(row.punchline)
+        let seq: Vec<u16> = Vec.with_capacity(toks.len() + 2u64)
+        seq.push(NG_EOS)
+        for tok in toks {
+            let id: u16 = ids.lookup_str(tok.clone()) ?? 0u16
+            if id >= 2u16 {
+                seq.push(id)
+            }
+        }
+        seq.push(NG_EOS)
+        for i in 1..seq.len() {
+            let next: u16 = seq[i]
+            let prev1: u64 = if i >= 1u64 { seq[i - 1u64].to_u64() } else { NG_EOS.to_u64() }
+            let prev2: u64 = if i >= 2u64 { seq[i - 2u64].to_u64() } else { NG_EOS.to_u64() }
+            let prev3: u64 = if i >= 3u64 { seq[i - 3u64].to_u64() } else { NG_EOS.to_u64() }
+            entries.push(NgCount { key: ng_uni_key(li), next, count: 1u64 })
+            entries.push(NgCount { key: ng_bi_key(li, prev1), next, count: 1u64 })
+            entries.push(NgCount { key: ng_tri_key(li, prev2, prev1), next, count: 1u64 })
+            entries.push(NgCount { key: ng_quad_key(li, prev3, prev2, prev1), next, count: 1u64 })
+        }
+    }
+    entries.sort_by(|a: NgCount, b: NgCount| -> std.Ordering {
+        let by_key = a.key.cmp(b.key)
+        if by_key == .Equal { b.count.cmp(a.count) } else { by_key }
+    })
+    // fold duplicate (key,next) entries by rebuilding count runs
+    let rec_keys: Vec<u64> = Vec.with_capacity(16384u64)
+    let rec_packs: Vec<u64> = Vec.with_capacity(16384u64)
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let key: u64 = entries[i].key
+        let nexts: [u16; 4] = [0u16, 0u16, 0u16, 0u16]
+        let counts: [u64; 4] = [0u64, 0u64, 0u64, 0u64]
+        let n: u64 = 0u64
+        while i < entries.len() && entries[i].key == key {
+            let nt: u16 = entries[i].next
+            let slot: u64 = 0u64
+            let found: bool = false
+            for s in 0..4u64 {
+                if counts[s] > 0u64 && nexts[s] == nt {
+                    slot = s
+                    found = true
+                    break
+                }
+            }
+            if found {
+                counts[slot] += entries[i].count
+            } else if n < 4u64 {
+                nexts[n] = nt
+                counts[n] = entries[i].count
+                n += 1u64
+            }
+            i += 1u64
+        }
+        // keep top 4 by count (n <= 4)
+        for a in 0..n {
+            for b in a + 1u64..n {
+                if counts[b] > counts[a] {
+                    let tc: u64 = counts[a]
+                    counts[a] = counts[b]
+                    counts[b] = tc
+                    let tn: u16 = nexts[a]
+                    nexts[a] = nexts[b]
+                    nexts[b] = tn
+                }
+            }
+        }
+        let packed: u64 = 0u64
+        for s in 0..4u64 {
+            packed = packed | (nexts[s].to_u64() << (s * 16u64))
+        }
+        rec_keys.push(key)
+        rec_packs.push(packed)
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(21u64 + rec_keys.len() * 16u64)
+    out.push_bytes([84u8, 87u8, 78u8, 71u8])
+    out.push_byte(1u8)
+    out.push_u64_le(rec_keys.len())
+    for r in 0..rec_keys.len() {
+        out.push_u64_le(rec_keys[r])
+        out.push_u64_le(rec_packs[r])
+    }
+    std.sys.Fs.write(out_path, std.bytes.Bytes.into_vec(move out))?
+    print_line("wrote ngram model: ${rec_keys.len()} contexts -> ${out_path}")?
+}
+
+pub fn ng_load(path: str) -> std.Map<u64, u64> needs { std.sys.Fs } {
+    let out: std.Map<u64, u64> = std.Map.new()
+    let raw: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { kind: _, path: _ } => return out }
+    if raw.len() < 21u64 || raw[0] != 84u8 || raw[1] != 87u8 || raw[2] != 78u8 || raw[3] != 71u8 {
+        return out
+    }
+    let n: u64 = read_u64_le(raw, 5u64)
+    for i in 0..n {
+        let at: u64 = 13u64 + i * 16u64
+        if at + 16u64 > raw.len() { break }
+        let key: u64 = read_u64_le(raw, at)
+        let packed: u64 = read_u64_le(raw, at + 8u64)
+        out.insert(key, packed)
+    }
+    out
+}
+
+fn ng_pick_next(ng: std.Map<u64, u64>, label: u64, c: u64, a: u64, b: u64, mut rng: std.rand.Rng) -> Option<u16> {
+    let keys: [u64; 4] = [ng_quad_key(label, c, a, b), ng_tri_key(label, a, b), ng_bi_key(label, b), ng_uni_key(label)]
+    for k in keys {
+        if ng.lookup(k) is .Some(packed) {
+            if packed != 0u64 {
+                let choices: [u16; 4] = [
+                    (packed & 0xffffu64).to_u16(),
+                    ((packed >> 16u64) & 0xffffu64).to_u16(),
+                    ((packed >> 32u64) & 0xffffu64).to_u16(),
+                    ((packed >> 48u64) & 0xffffu64).to_u16(),
+                ]
+                let count: u64 = if choices[3] != 0u16 { 4u64 } else if choices[2] != 0u16 { 3u64 } else if choices[1] != 0u16 { 2u64 } else { 1u64 }
+                let slot: u64 = rng.below(count)
+                return .Some(choices[slot])
+            }
+        }
+    }
+    .None
+}
+
+pub fn ng_generate(
+    ng: std.Map<u64, u64>,
+    vocab: [str],
+    label: str,
+    max_tokens: u64,
+    mut rng: std.rand.Rng,
+) -> str {
+    let li: u64 = ng_label_idx(label)
+    let out_ids: Vec<u16> = Vec.with_capacity(max_tokens)
+    let p3: u16 = NG_EOS
+    let p2: u16 = NG_EOS
+    let p1: u16 = NG_EOS
+    let sentences: u64 = 0u64
+    for _ in 0..max_tokens {
+        match ng_pick_next(ng, li, p3.to_u64(), p2.to_u64(), p1.to_u64(), mut rng) {
+            .Some(tok) => {
+                if tok == NG_EOS {
+                    break
+                }
+                out_ids.push(tok)
+                p3 = p2
+                p2 = p1
+                p1 = tok
+                if tok.to_u64() < vocab.len() {
+                    let ts: str = vocab[tok.to_u64()]
+                    if ts == "." || ts == "?" || ts == "!" {
+                        sentences += 1u64
+                        if sentences >= 2u64 {
+                            break
+                        }
+                    }
+                }
+            },
+            .None => break,
+        }
+    }
+    // If the limit cut mid-sentence, keep only up to the last sentence end.
+    let cut: u64 = out_ids.len()
+    if cut > 0u64 {
+        let last: u16 = out_ids[cut - 1u64]
+        let ended: bool = false
+        if last.to_u64() < vocab.len() {
+            let ts: str = vocab[last.to_u64()]
+            ended = ts == "." || ts == "?" || ts == "!"
+        }
+        if !ended {
+            let last_end: u64 = 0u64
+            for i in 0..cut {
+                let id: u16 = out_ids[i]
+                if id.to_u64() < vocab.len() {
+                    let ts: str = vocab[id.to_u64()]
+                    if ts == "." || ts == "?" || ts == "!" {
+                        last_end = i + 1u64
+                    }
+                }
+            }
+            if last_end >= 4u64 {
+                cut = last_end
+            }
+        }
+    }
+    let trimmed: Vec<u16> = out_ids.slice(0u64, cut)
+    let text: Vec<u8> = decode_tokens(trimmed, vocab)
+    std.text.from_utf8_lossy(text)
+}
+
+pub fn sample_ngram_cli(ng: std.Map<u64, u64>, vocab: [str], label: str, n: u64, max_tokens: u64, seed: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    for _ in 0..n {
+        let text: str = ng_generate(ng, vocab, label, max_tokens, mut rng)
+        print_line(text)?
+    }
+}
+
+pub fn eval_ngram(
+    model_path: str,
+    vocab_path: str,
+    ranker_path: str,
+    pairs_path: str,
+    samples: u64,
+    max_tokens: u64,
+    seed: u64,
+    threshold: f32,
+) needs { std.sys.Host } fails { std.sys.IoError } {
+    let ng: std.Map<u64, u64> = ng_load(model_path)
+    let vtext: str = std.sys.Fs.read_text(vocab_path) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let ranker: RankModel = load_ranker(ranker_path)?
+    let raw: str = std.sys.Fs.read_text(pairs_path) ?? ""
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let rows: u64 = 0u64
+    let total: u64 = 0u64
+    let passed: u64 = 0u64
+    let passed_p: u64 = 0u64
+    let score_sum: f32 = 0.0f32
+    let best_sum: f32 = 0.0f32
+    let best_p_sum: f32 = 0.0f32
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        let row: EvalPunchRow = try { std.json.decode<EvalPunchRow>(line)? } catch { std.json.Bad { .. } => continue }
+        if row.split != "eval" || row.label == "progress" || !row.session.starts_with("oc:") {
+            continue
+        }
+        rows += 1u64
+        let state: str = "${row.project} ${row.task} ${row.ask} ${row.context}"
+        let state_beat: str = "${state} ${row.beat}"
+        let best: f32 = -1.0f32
+        let best_p: f32 = -1.0f32
+        for _ in 0..samples {
+            let punch: str = ng_generate(ng, vocab, row.label, max_tokens, mut rng)
+            if punch.len() < 8u64 { continue }
+            let post: str = "${row.beat} ${punch}"
+            let sc: f32 = score_candidate(ranker, state.clone(), post)
+            total += 1u64
+            score_sum += sc
+            if sc >= threshold { passed += 1u64 }
+            if sc > best { best = sc }
+            let sp: f32 = score_candidate(ranker, state_beat.clone(), punch)
+            if sp >= 0.5f32 { passed_p += 1u64 }
+            if sp > best_p { best_p = sp }
+        }
+        best_sum += best
+        best_p_sum += best_p
+    }
+    let n: u64 = if rows > 0u64 { rows } else { 1u64 }
+    let d: u64 = if total > 0u64 { total } else { 1u64 }
+    print_line("eval-ngram: ${rows} held-out action opencode states, ${total} candidates; whole-post pass ${passed}/${total} (${passed.to_f64() / d.to_f64()}), avg ${score_sum / d.to_f32()}, avg best ${best_sum / n.to_f32()}; punch-only pass@0.5 ${passed_p}/${total}, avg best ${best_p_sum / n.to_f32()}")?
+}

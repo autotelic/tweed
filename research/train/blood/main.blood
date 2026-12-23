@@ -640,7 +640,13 @@ fn run_train_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoEr
         weight_decay: 0.00001f32,
     }
     let rng: std.rand.Rng = std.rand.seeded(seed)
-    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let params: Vec<f32> = if args.len() > 12u64 && args[12].len() > 0u64 {
+        let init: Vec<f32> = load_gru(args[12])?
+        assert init.len() == gru_param_count(cfg)
+        init
+    } else {
+        gru_init(cfg, mut rng)
+    }
     let before: f32 = gru_eval_pairs(cfg, params, valid, 64u64, seq)
     let loss: f32 = gru_train_pairs(cfg, mut params, train, steps, batch, seq, ema, mut rng)
     let after: f32 = gru_eval_pairs(cfg, params, valid, 64u64, seq)
@@ -764,6 +770,73 @@ fn trim_eval(s: str, max: u64) -> str {
     s[0u64..cut].trim().clone()
 }
 
+fn run_reject_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 6u64 {
+        print_line("reject-punch needs <model> <vocab> <ranker> <pairs.jsonl> <out.u16> [samples] [max] [temp] [seed]")?
+        return ()
+    }
+    let cfg: GruConfig = gru_config_from_model(args[1])?
+    let params: Vec<f32> = load_gru(args[1])?
+    let vtext: str = std.sys.Fs.read_text(args[2])?
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = vocab_index(vocab)
+    let ranker: RankModel = load_ranker(args[3])?
+    let raw: str = std.sys.Fs.read_text(args[4])?
+    let samples: u64 = if args.len() > 6u64 { parse_u64(args[6], 4u64) } else { 4u64 }
+    let max_new: u64 = if args.len() > 7u64 { parse_u64(args[7], 40u64) } else { 40u64 }
+    let temp: f32 = if args.len() > 8u64 { parse_f32(args[8], 0.85f32) } else { 0.85f32 }
+    let seed: u64 = if args.len() > 9u64 { parse_u64(args[9], 17u64) } else { 17u64 }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let raw_out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(300000u64)
+    let n_rows: u64 = 0u64
+    let score_sum: f32 = 0.0f32
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        let row: EvalPunchRow = try {
+            std.json.decode<EvalPunchRow>(line)?
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+        if row.split != "train" { continue }
+        let state: str = "${row.project} ${row.task} ${row.ask} ${row.context}"
+        let prompt: str = "${row.label} ${trim_eval(row.project, 32u64)} ${trim_eval(row.task, 120u64)} ${trim_eval(row.ask, 80u64)} ${trim_eval(row.beat, 200u64)}"
+        let header: Vec<u16> = Vec.with_capacity(96u64)
+        for tok in tokenize_line(prompt) {
+            header.push(ids.lookup_str(tok.clone()) ?? 0u16)
+        }
+        let prompt_tokens: Vec<u16> = header.clone()
+        prompt_tokens.push(SEP_ID)
+        let best: str = ""
+        let best_score: f32 = -1.0f32
+        for _ in 0..samples {
+            let toks: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, 40u64, WORD_START, mut rng)
+            let pbytes: Vec<u8> = decode_tokens(toks, vocab)
+            let punch: str = std.text.from_utf8_lossy(pbytes)
+            if punch.len() < 8u64 { continue }
+            let post: str = "${row.beat} ${punch}"
+            let sc: f32 = score_candidate(ranker, state.clone(), post)
+            if sc > best_score {
+                best_score = sc
+                best = punch
+            }
+        }
+        if best.len() == 0u64 { continue }
+        for tok in header {
+            raw_out.push_u16_le(tok)
+        }
+        raw_out.push_u16_le(SEP_ID)
+        for tok in tokenize_line(best) {
+            raw_out.push_u16_le(ids.lookup_str(tok.clone()) ?? 0u16)
+        }
+        raw_out.push_u16_le(EOL_ID)
+        n_rows += 1u64
+        score_sum += best_score
+    }
+    std.sys.Fs.write(args[5], std.bytes.Bytes.into_vec(move raw_out))?
+    let denom: u64 = if n_rows > 0u64 { n_rows } else { 1u64 }
+    print_line("rejected+selected ${n_rows} pairs, avg selected score ${score_sum / denom.to_f32()} -> ${args[5]}")?
+}
+
 fn run_eval_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     if args.len() < 5u64 {
         print_line("eval-punch needs <punch-gru.bin> <vocab> <ranker.bin> <punchline-pairs.jsonl> [samples] [max] [temp] [seed] [threshold]")?
@@ -798,6 +871,9 @@ fn run_eval_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError
     let total: u64 = 0u64
     let score_sum: f32 = 0.0f32
     let best_sum: f32 = 0.0f32
+    let passed_p: u64 = 0u64
+    let score_sum_p: f32 = 0.0f32
+    let best_sum_p: f32 = 0.0f32
     for row in rows {
         let state: str = "${row.project} ${row.task} ${row.ask} ${row.context}"
         let prompt: str = "${row.label} ${trim_eval(row.project, 32u64)} ${trim_eval(row.task, 120u64)} ${trim_eval(row.ask, 80u64)} ${trim_eval(row.beat, 200u64)}"
@@ -807,6 +883,8 @@ fn run_eval_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError
         }
         prompt_tokens.push(SEP_ID)
         let best: f32 = -1.0f32
+        let best_p: f32 = -1.0f32
+        let state_beat: str = "${state} ${row.beat}"
         for _ in 0..samples {
             let toks: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, 40u64, WORD_START, mut rng)
             let pbytes: Vec<u8> = decode_tokens(toks, vocab)
@@ -817,12 +895,33 @@ fn run_eval_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError
             total += 1u64
             if sc >= threshold { passed += 1u64 }
             if sc > best { best = sc }
+            let sp: f32 = score_candidate(ranker, state_beat.clone(), punch)
+            score_sum_p += sp
+            if sp >= 0.5f32 { passed_p += 1u64 }
+            if sp > best_p { best_p = sp }
         }
         best_sum += best
+        best_sum_p += best_p
     }
     let n: u64 = if rows.len() > 0u64 { rows.len() } else { 1u64 }
     let d: u64 = if total > 0u64 { total } else { 1u64 }
-    print_line("eval-punch: ${rows.len()} held-out action opencode states, ${total} candidates; pass ${passed}/${total} (${passed.to_f64() / d.to_f64()}), avg ${score_sum / d.to_f32()}, avg best ${best_sum / n.to_f32()}")?
+    print_line("eval-punch: ${rows.len()} held-out action opencode states, ${total} candidates; whole-post pass ${passed}/${total} (${passed.to_f64() / d.to_f64()}), avg ${score_sum / d.to_f32()}, avg best ${best_sum / n.to_f32()}; punch-only pass@0.5 ${passed_p}/${total}, avg ${score_sum_p / d.to_f32()}, avg best ${best_sum_p / n.to_f32()}")?
+}
+
+fn run_prep_pretrain_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("prep-pretrain needs <vocab> <texts.txt> <out.u16>")?
+        return ()
+    }
+    run_prep_pretrain(args[1], args[2], args[3])?
+}
+
+fn run_prep_post_pairs_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 3u64 {
+        print_line("prep-post-pairs needs <post-pairs.jsonl> <out-dir>")?
+        return ()
+    }
+    run_prep_post_pairs(args[1], args[2])?
 }
 
 fn run_prep_punchlines_action_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
@@ -960,6 +1059,40 @@ fn run_eval_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoErr
     let n: u64 = if rows.len() > 0u64 { rows.len() } else { 1u64 }
     let denom: u64 = if total > 0u64 { total } else { 1u64 }
     print_line("eval: ${rows.len()} states, ${total} candidates; pass ${passed}/${total} (${passed.to_f64() / denom.to_f64()}), avg score ${score_sum / denom.to_f32()}, avg best ${best_sum / n.to_f32()}, control mask ${ctrl_exact.to_f64() / denom.to_f64()}, slot ${ctrl_slots.to_f64() / (denom * 6u64).to_f64()}")?
+}
+
+fn run_train_ngram(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("train-ngram needs <punchline-pairs.jsonl> <vocab> <out.bin>")?
+        return ()
+    }
+    ng_train(args[1], args[2], args[3])?
+}
+
+fn run_sample_ngram(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("sample-ngram needs <model.bin> <vocab> <label> [n] [max] [seed]")?
+        return ()
+    }
+    let ng: std.Map<u64, u64> = ng_load(args[1])
+    let vtext: str = std.sys.Fs.read_text(args[2]) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let n: u64 = if args.len() > 4u64 { parse_u64(args[4], 6u64) } else { 6u64 }
+    let max_tokens: u64 = if args.len() > 5u64 { parse_u64(args[5], 20u64) } else { 20u64 }
+    let seed: u64 = if args.len() > 6u64 { parse_u64(args[6], 2u64) } else { 2u64 }
+    sample_ngram_cli(ng, vocab, args[3], n, max_tokens, seed)?
+}
+
+fn run_eval_ngram(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 5u64 {
+        print_line("eval-ngram needs <model.bin> <vocab> <ranker> <pairs.jsonl> [samples] [max] [seed] [threshold]")?
+        return ()
+    }
+    let samples: u64 = if args.len() > 5u64 { parse_u64(args[5], 8u64) } else { 8u64 }
+    let max_tokens: u64 = if args.len() > 6u64 { parse_u64(args[6], 20u64) } else { 20u64 }
+    let seed: u64 = if args.len() > 7u64 { parse_u64(args[7], 7u64) } else { 7u64 }
+    let threshold: f32 = if args.len() > 8u64 { parse_f32(args[8], 0.0001f32) } else { 0.0001f32 }
+    eval_ngram(args[1], args[2], args[3], args[4], samples, max_tokens, seed, threshold)?
 }
 
 fn run_train_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
@@ -1294,12 +1427,18 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         "prep-sessions" => run_prep_sessions_cli(args)?,
         "prep-sessions-judged" => run_prep_sessions_judged_cli(args)?,
         "prep-punchlines" => run_prep_punchlines_cli(args)?,
+        "prep-pretrain" => run_prep_pretrain_cli(args)?,
+        "prep-post-pairs" => run_prep_post_pairs_cli(args)?,
         "prep-punchlines-action" => run_prep_punchlines_action_cli(args)?,
         "sample-punch" => run_sample_punch(args)?,
         "eval-punch" => run_eval_punch(args)?,
+        "reject-punch" => run_reject_punch(args)?,
         "train-session" => run_train_session(args)?,
         "sample-session" => run_sample_session(args)?,
         "train-ranker" => run_train_ranker(args)?,
+        "train-ngram" => run_train_ngram(args)?,
+        "sample-ngram" => run_sample_ngram(args)?,
+        "eval-ngram" => run_eval_ngram(args)?,
         "eval-session" => run_eval_session(args)?,
         "rank" => run_rank_candidate(args)?,
         "sample-ranked" => run_sample_ranked(args)?,

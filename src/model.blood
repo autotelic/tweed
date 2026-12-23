@@ -782,3 +782,125 @@ pub fn best_bank_candidate(
     }
     .Some((best, best_score, best_punch))
 }
+
+// ---- tiny label-conditioned word n-gram punchline model ----
+
+const NG_EOS: u16 = 1u16
+
+fn ng_label_idx(label: str) -> u64 {
+    match label {
+        "question" => 0u64,
+        "approval" => 1u64,
+        "blocked" => 2u64,
+        "failure" => 3u64,
+        "finished" => 4u64,
+        "progress" => 5u64,
+        _ => 5u64,
+    }
+}
+
+fn ng_tri_key(label: u64, a: u64, b: u64) -> u64 {
+    (1u64 << 63u64) | (label << 22u64) | (a << 11u64) | b
+}
+
+fn ng_bi_key(label: u64, a: u64) -> u64 {
+    (1u64 << 62u64) | (label << 11u64) | a
+}
+
+fn ng_uni_key(label: u64) -> u64 {
+    (1u64 << 61u64) | label
+}
+
+fn ng_quad_key(label: u64, p3: u64, p2: u64, p1: u64) -> u64 {
+    (1u64 << 60u64) | (label << 33u64) | (p3 << 22u64) | (p2 << 11u64) | p1
+}
+
+pub fn load_ngram(path: str) -> std.Map<u64, u64> needs { std.sys.Host } {
+    let out: std.Map<u64, u64> = std.Map.new()
+    let raw: Vec<u8> = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { kind: _, path: _ } => return out }
+    if raw.len() < 21u64 || raw[0] != 84u8 || raw[1] != 87u8 || raw[2] != 78u8 || raw[3] != 71u8 {
+        return out
+    }
+    let n: u64 = read_u64_le(raw, 5u64)
+    for i in 0..n {
+        let at: u64 = 13u64 + i * 16u64
+        if at + 16u64 > raw.len() { break }
+        let key: u64 = read_u64_le(raw, at)
+        let packed: u64 = read_u64_le(raw, at + 8u64)
+        out.insert(key, packed)
+    }
+    out
+}
+
+fn ng_pick_next(ng: std.Map<u64, u64>, label: u64, c: u64, a: u64, b: u64, mut rng: std.rand.Rng) -> Option<u16> {
+    let keys: [u64; 4] = [ng_quad_key(label, c, a, b), ng_tri_key(label, a, b), ng_bi_key(label, b), ng_uni_key(label)]
+    for k in keys {
+        if ng.lookup(k) is .Some(packed) {
+            if packed != 0u64 {
+                let choices: [u16; 4] = [
+                    (packed & 0xffffu64).to_u16(),
+                    ((packed >> 16u64) & 0xffffu64).to_u16(),
+                    ((packed >> 32u64) & 0xffffu64).to_u16(),
+                    ((packed >> 48u64) & 0xffffu64).to_u16(),
+                ]
+                let count: u64 = if choices[3] != 0u16 { 4u64 } else if choices[2] != 0u16 { 3u64 } else if choices[1] != 0u16 { 2u64 } else { 1u64 }
+                let slot: u64 = rng.below(count)
+                return .Some(choices[slot])
+            }
+        }
+    }
+    .None
+}
+
+pub fn ng_generate(
+    ng: std.Map<u64, u64>,
+    vocab: [str],
+    label: str,
+    max_tokens: u64,
+    mut rng: std.rand.Rng,
+) -> str {
+    let li: u64 = ng_label_idx(label)
+    let out_ids: Vec<u16> = Vec.with_capacity(max_tokens)
+    let p3: u16 = NG_EOS
+    let p2: u16 = NG_EOS
+    let p1: u16 = NG_EOS
+    let sentences: u64 = 0u64
+    for _ in 0..max_tokens {
+        match ng_pick_next(ng, li, p3.to_u64(), p2.to_u64(), p1.to_u64(), mut rng) {
+            .Some(tok) => {
+                if tok == NG_EOS { break }
+                out_ids.push(tok)
+                p3 = p2
+                p2 = p1
+                p1 = tok
+                if tok.to_u64() < vocab.len() {
+                    let ts: str = vocab[tok.to_u64()]
+                    if ts == "." || ts == "?" || ts == "!" {
+                        sentences += 1u64
+                        if sentences >= 2u64 { break }
+                    }
+                }
+            },
+            .None => break,
+        }
+    }
+    let cut: u64 = out_ids.len()
+    let final_cut: u64 = cut
+    if cut > 0u64 {
+        let last: u16 = out_ids[cut - 1u64]
+        let ended: bool = last.to_u64() < vocab.len() && (vocab[last.to_u64()] == "." || vocab[last.to_u64()] == "?" || vocab[last.to_u64()] == "!")
+        if !ended {
+            let last_end: u64 = 0u64
+            for i in 0..cut {
+                let id: u16 = out_ids[i]
+                if id.to_u64() < vocab.len() {
+                    let ts: str = vocab[id.to_u64()]
+                    if ts == "." || ts == "?" || ts == "!" { last_end = i + 1u64 }
+                }
+            }
+            if last_end >= 4u64 { final_cut = last_end }
+        }
+    }
+    let trimmed: Vec<u16> = out_ids.slice(0u64, final_cut)
+    decode_model_tokens(trimmed, vocab)
+}

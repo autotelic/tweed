@@ -79,6 +79,31 @@ The shipped feed therefore uses grounded beat + ranker-selected sardonic tags an
 teacher-punchline retrieval bank (`models/punchline-bank.tsv`). The optional
 `models/punchline-gru.bin` inference path remains for a future checkpoint.
 
+## Tiny n-gram punchline generator
+
+`ngram.blood` trains a label-conditioned word 4-gram/trigram/bigram/unigram
+backoff model from train-split teacher punchlines. The model is ~342 KB and
+generates punchlines directly (with sentence-boundary trimming), rather than
+retrieving them. `eval-ngram` on 39 held-out action opencode sessions gives:
+
+- whole-post ranker pass `197/312 (63.1%)`, avg best `0.564`
+- punch-only score `avg best 0.232`, `8/312` candidates above `0.5`
+
+The bridge loads `models/ngram.bin` + `models/punch-vocab.txt`, samples 8
+punchlines per action session, filters unsafe/used punchlines, and admits a
+generated candidate only when its punch-only ranker score passes `ngramGate`
+(default `0.5`). Curated tags, retrieval bank, and deterministic candidates
+remain in the same ranker-scored candidate set; the model contributes when it
+clears the gate.
+
+Additional hills explored (kept as commands, not promoted):
+- pretraining word GRU on 4,664 teacher posts (`prep-pretrain` + `train-wgru`)
+- rejection-sampling self-training (`reject-punch`) improved punchline-only
+  candidate pass@0.5 from 4/156 to 15/156 across rounds, but `word salad`
+  remained, so the GRU is still gated off live
+- expanded fun2 action-conditioned post pairs (`prep-post-pairs`, 1,423 train /
+  219 eval) also did not produce a promotable GRU
+
 ## Tiny distilled ranker + control head
 
 `train-ranker` learns from `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled

@@ -24,10 +24,13 @@ The feed is a stored artifact. The bridge regenerates it when the file is stale 
 `POST /api/generate`, and the extension renders the latest feed. Each generated post is
 scored by the distilled ranker, which also chooses the session's active `controls` mask
 (`reply`, `continue`, `approve`, `open`, `hold`, `fork`). The bridge expands the grounded
-beat with a library of sardonic tags keyed by handoff kind plus a retrieval bank of
+beat with a library of sardonic tags keyed by handoff kind, a retrieval bank of
 teacher punchlines from `models/punchline-bank.tsv` (content-overlap filtered, digit-safe),
-and lets the ranker choose the best phrasing, avoiding repeated tags across the feed.
-Only action-requiring sessions are surfaced; progress-only sessions are dropped. Model candidates that fail the
+and generated punchlines from the tiny 342 KB label-conditioned n-gram model
+(`models/ngram.bin`). Generated punchlines must pass the punch-only ranker gate before
+joining the candidate set; the ranker chooses the final phrasing and repeated tags are
+avoided across the feed. Only action-requiring sessions are surfaced; progress-only
+sessions are dropped. Model candidates that fail the
 ranker threshold are gated out; the deterministic grounded post remains the fallback.
 Nothing is posted to Twitter.
 

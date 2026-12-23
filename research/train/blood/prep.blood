@@ -583,7 +583,8 @@ struct PunchRow {
     ask: str,
     context: str,
     beat: str,
-    punchline: str,
+    punchline: str = "",
+    post: str = "",
 }
 
 pub struct PunchPair {
@@ -760,4 +761,134 @@ pub fn run_prep_punchlines_action(path: str, out_dir: str) needs { std.sys.Host 
     }
     std.sys.Fs.write(std.path.join(out_dir, "punch-valid.u16"), std.bytes.Bytes.into_vec(move valid_raw))?
     print_line("wrote ${train.len()} action punchline train pairs, ${valid.len()} valid pairs -> ${out_dir}")?
+}
+
+/// Tokenize plain newline-separated posts with an existing pair vocab (word ids
+/// start at 32) for unconditional word-GRU pretraining.
+pub fn run_prep_pretrain(vocab_path: str, texts_path: str, out_path: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let vtext: str = std.sys.Fs.read_text(vocab_path) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab.len() {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    let raw: str = std.sys.Fs.read_text(texts_path) ?? ""
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536u64)
+    let lines: u64 = 0u64
+    for line in raw.lines() {
+        let t: str = line.trim()
+        if t.len() == 0u64 { continue }
+        for tok in tokenize_line(t) {
+            out.push_u16_le(ids.lookup_str(tok.clone()) ?? 0u16)
+        }
+        out.push_u16_le(EOL_ID)
+        lines += 1u64
+    }
+    std.sys.Fs.write(out_path, std.bytes.Bytes.into_vec(move out))?
+    print_line("wrote ${lines} pretraining posts -> ${out_path}")?
+}
+
+@derive(std.Json)
+struct PostRow {
+    label: str = "",
+    split: str,
+    project: str,
+    task: str,
+    ask: str,
+    context: str,
+    beat: str,
+    post: str,
+}
+
+pub struct PostPair {
+    label: str,
+    split: str,
+    project: str,
+    task: str,
+    ask: str,
+    context: str,
+    beat: str,
+    post: str,
+}
+
+fn post_header(pair: PostPair) -> str {
+    "${pair.label} ${trim_to(pair.project, 32u64)} ${trim_to(pair.task, 120u64)} ${trim_to(pair.ask, 80u64)} ${trim_to(pair.beat, 200u64)}"
+}
+
+pub fn run_prep_post_pairs(path: str, out_dir: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let train: Vec<PostPair> = Vec.with_capacity(1500u64)
+    let valid: Vec<PostPair> = Vec.with_capacity(256u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        try {
+            let row: PostRow = std.json.decode<PostRow>(line)?
+            let pair: PostPair = PostPair {
+                label: normalize_text(row.label),
+                split: row.split.clone(),
+                project: normalize_text(row.project),
+                task: normalize_text(row.task),
+                ask: normalize_text(row.ask),
+                context: normalize_text(row.context),
+                beat: normalize_text(row.beat),
+                post: normalize_text(row.post),
+            }
+            if pair.post.len() == 0u64 || pair.beat.len() == 0u64 { continue }
+            if row.split == "eval" { valid.push(pair) } else { train.push(pair) }
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+    }
+    let counts: std.Map<str, u64> = std.Map.new()
+    for pair in train {
+        for tok in tokenize_line(post_header(pair)) {
+            let n: u64 = counts.lookup_str(tok.clone()) ?? 0u64
+            counts.insert_str_view(tok, n + 1u64)
+        }
+        for tok in tokenize_line(pair.post) {
+            let n: u64 = counts.lookup_str(tok.clone()) ?? 0u64
+            counts.insert_str_view(tok, n + 1u64)
+        }
+    }
+    let entries: Vec<(str, u64)> = counts.entries()
+    entries.sort_by(|a: (str, u64), b: (str, u64)| -> std.Ordering {
+        let by_count = b.1.cmp(a.1)
+        if by_count == .Equal { a.0.cmp(b.0) } else { by_count }
+    })
+    let vocab_size: u64 = 2048u64
+    let vocab: Vec<str> = Vec.with_capacity(vocab_size)
+    for _ in 0..vocab_size { vocab.push("<pad>") }
+    vocab[0] = "<unk>"
+    vocab[1] = "<sep>"
+    vocab[10] = "<eol>"
+    let next_id: u64 = WORD_START
+    for i in 0..entries.len() {
+        if next_id >= vocab_size { break }
+        if next_id == 10u64 { next_id += 1u64 }
+        if next_id >= vocab_size { break }
+        vocab[next_id] = entries[i].0.clone()
+        next_id += 1u64
+    }
+    write_lines(std.path.join(out_dir, "post-vocab.txt"), vocab)?
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab_size {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    let train_raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16384u64)
+    for pair in train {
+        push_tokens(mut train_raw, post_header(pair), ids)
+        train_raw.push_u16_le(SEP_ID)
+        push_tokens(mut train_raw, pair.post, ids)
+        train_raw.push_u16_le(EOL_ID)
+    }
+    std.sys.Fs.write(std.path.join(out_dir, "post-train.u16"), std.bytes.Bytes.into_vec(move train_raw))?
+    let valid_raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    for pair in valid {
+        push_tokens(mut valid_raw, post_header(pair), ids)
+        valid_raw.push_u16_le(SEP_ID)
+        push_tokens(mut valid_raw, pair.post, ids)
+        valid_raw.push_u16_le(EOL_ID)
+    }
+    std.sys.Fs.write(std.path.join(out_dir, "post-valid.u16"), std.bytes.Bytes.into_vec(move valid_raw))?
+    print_line("wrote ${train.len()} post train pairs, ${valid.len()} valid pairs -> ${out_dir}")?
 }
