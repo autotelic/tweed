@@ -1074,6 +1074,23 @@ fn run_train_context_linear(args: Vec<str>) needs { std.sys.Host } fails { std.s
     print_line("context-linear: acc ${m.acc} auc ${m.auc}; pos ${m.pos_score} neg ${m.neg_score} mismatch ${m.mismatch_score}")?
 }
 
+fn run_punch_score_file(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 3u64 {
+        print_line("punch-score-file needs <punch-ranker.bin> <tsv: state\tpunch>")?
+        return ()
+    }
+    let model: PunchRankModel = load_punch_ranker(args[1])?
+    let raw: str = std.sys.Fs.read_text(args[2])?
+    for line in raw.lines() {
+        let t: u64 = line.find("\t") ?? line.len()
+        if t >= line.len() { continue }
+        let st: str = line[0u64..t].clone()
+        let punch: str = line[t + 1u64..line.len()].clone()
+        let sc: f32 = punch_rank_score(model, st, punch)
+        print_line("${sc}")?
+    }
+}
+
 fn run_eval_context_selection(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
     if args.len() < 6u64 {
         print_line("eval-context-ranker needs <context-ranker.bin> <vocab.txt> <context-bank.tsv> <punch-ranker.bin> <eval.jsonl> [threshold]")?
@@ -1502,6 +1519,7 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         "train-context-ranker" => run_train_context_ranker(args)?,
         "train-context-linear" => run_train_context_linear(args)?,
         "eval-context-ranker" => run_eval_context_selection(args)?,
+        "punch-score-file" => run_punch_score_file(args)?,
         "eval-ngram-p" => run_eval_ngram_p(args)?,
         "sample-ngram" => run_sample_ngram(args)?,
         "eval-ngram" => run_eval_ngram(args)?,
