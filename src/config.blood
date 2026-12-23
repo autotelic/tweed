@@ -26,6 +26,7 @@ pub struct TweedConfig {
     punchlineBank: str = "models/punchline-bank.tsv",
     ngramModel: str = "models/ngram.bin",
     ngramVocab: str = "models/punch-vocab.txt",
+    punchRankerModel: str = "models/punch-ranker.bin",
     ngramGate: f32 = 0.5f32,
     rankerThreshold: f32 = 0.0001f32,
 }

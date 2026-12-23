@@ -9,6 +9,7 @@ Built by `research/train/blood`:
 | `session-vocab.txt` | 14 KB | 2048-token vocab for the session GRU |
 | `punchline-bank.tsv` | 776 KB | train-split teacher punchlines: label, source state+beat, punchline |
 | `ngram.bin` | 342 KB | label-conditioned 4-gram/3-gram/2-gram/1-gram punchline generator |
+| `punch-ranker.bin` | 32 KB | state+beat -> punchline gate/ranker |
 | `punch-vocab.txt` | 15 KB | 2048-token vocab for ngram / punchline models |
 
 `ranker.bin` is trained on `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled

@@ -89,12 +89,15 @@ retrieving them. `eval-ngram` on 39 held-out action opencode sessions gives:
 - whole-post ranker pass `197/312 (63.1%)`, avg best `0.564`
 - punch-only score `avg best 0.232`, `8/312` candidates above `0.5`
 
-The bridge loads `models/ngram.bin` + `models/punch-vocab.txt`, samples 8
-punchlines per action session, filters unsafe/used punchlines, and admits a
-generated candidate only when its punch-only ranker score passes `ngramGate`
-(default `0.5`). Curated tags, retrieval bank, and deterministic candidates
-remain in the same ranker-scored candidate set; the model contributes when it
-clears the gate.
+The bridge loads `models/ngram.bin` + `models/punch-vocab.txt` and a dedicated
+`models/punch-ranker.bin` (state+beat -> punchline scorer, trained on
+`punchline-pairs.jsonl`). It samples 16 punchlines per action session, filters
+unsafe/used punchlines, and admits generated candidates that clear the punch-only
+`ngramGate` (default `0.5`) into the ranked candidate set. The tiny generator
+wins live cards whenever its candidate beats curated tags/retrieval on the final
+ranker (currently 3 of 10 live action cards). Blocked/failure labels fall back to
+curated tags when the label bank is too small; progress-only sessions are
+dropped.
 
 Additional hills explored (kept as commands, not promoted):
 - pretraining word GRU on 4,664 teacher posts (`prep-pretrain` + `train-wgru`)

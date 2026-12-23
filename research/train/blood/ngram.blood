@@ -316,3 +316,50 @@ pub fn eval_ngram(
     let d: u64 = if total > 0u64 { total } else { 1u64 }
     print_line("eval-ngram: ${rows} held-out action opencode states, ${total} candidates; whole-post pass ${passed}/${total} (${passed.to_f64() / d.to_f64()}), avg ${score_sum / d.to_f32()}, avg best ${best_sum / n.to_f32()}; punch-only pass@0.5 ${passed_p}/${total}, avg best ${best_p_sum / n.to_f32()}")?
 }
+
+pub fn eval_ngram_p(
+    model_path: str,
+    vocab_path: str,
+    punch_ranker_path: str,
+    pairs_path: str,
+    samples: u64,
+    max_tokens: u64,
+    seed: u64,
+    threshold: f32,
+) needs { std.sys.Host } fails { std.sys.IoError } {
+    let ng: std.Map<u64, u64> = ng_load(model_path)
+    let vtext: str = std.sys.Fs.read_text(vocab_path) ?? ""
+    let vocab: Vec<str> = vtext.lines()
+    let pr: PunchRankModel = load_punch_ranker(punch_ranker_path)?
+    let rows: Vec<PunchJudge> = load_punch_rows(pairs_path)
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let n_rows: u64 = 0u64
+    let total: u64 = 0u64
+    let passed: u64 = 0u64
+    let score_sum: f32 = 0.0f32
+    let best_sum: f32 = 0.0f32
+    let state_pass: u64 = 0u64
+    for row in rows {
+        if row.split != "eval" || row.label == "progress" {
+            continue
+        }
+        n_rows += 1u64
+        let ctx: str = punch_context(row)
+        let best: f32 = -1.0f32
+        let state_ok: bool = false
+        for _ in 0..samples {
+            let punch: str = ng_generate(ng, vocab, row.label, max_tokens, mut rng)
+            if punch.len() < 8u64 { continue }
+            let sc: f32 = punch_rank_score(pr, ctx.clone(), punch)
+            total += 1u64
+            score_sum += sc
+            if sc >= threshold { passed += 1u64; state_ok = true }
+            if sc > best { best = sc }
+        }
+        if state_ok { state_pass += 1u64 }
+        best_sum += best
+    }
+    let n: u64 = if n_rows > 0u64 { n_rows } else { 1u64 }
+    let d: u64 = if total > 0u64 { total } else { 1u64 }
+    print_line("eval-ngram-p: ${n_rows} eval rows, ${total} candidates; pass ${passed}/${total} (${passed.to_f64() / d.to_f64()}), states with a pass ${state_pass}/${n_rows}, avg ${score_sum / d.to_f32()}, avg best ${best_sum / n.to_f32()}")?
+}

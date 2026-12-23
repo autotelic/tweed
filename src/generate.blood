@@ -100,6 +100,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let bank: Vec<(str, str, str)> = load_punchline_bank(cfg.punchlineBank)
     let ng: std.Map<u64, u64> = load_ngram(cfg.ngramModel)
     let ng_vocab: Vec<str> = if ng.len() > 0u64 { load_vocab(cfg.ngramVocab) } else { Vec.with_capacity(0u64) }
+    let pr_opt: Option<PunchRankModel> = load_punch_ranker(cfg.punchRankerModel)
     if ranker_opt is .None {
         warnings.push("ranker model unavailable; deterministic writer only")
     }
@@ -146,26 +147,27 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                 .None => (),
             }
             if ng.len() > 0u64 && ng_vocab.len() > 0u64 {
-                match ranker_opt {
-                    .Some(ranker) => {
+                match pr_opt {
+                    .Some(pr) => {
                         let label: str = HandoffKind.key(result.kind)
-                        let sb: str = "${state} ${result.beat}"
-                        let seed: u64 = session.updatedAt % 100000u64 + i * 7u64
-                        let rng: std.rand.Rng = std.rand.seeded(seed)
-                        let haystack: str = "${state} ${result.beat}"
-                        for _ in 0..8u64 {
-                            let punch: str = ng_generate(ng, ng_vocab, label, 28u64, mut rng)
-                            if punch.len() < 12u64 || !punch_is_safe(punch.clone(), haystack) || used_ngram.contains(punch.clone()) {
-                                continue
-                            }
-                            let pscore: f32 = rank_score(ranker, sb, punch)
-                            if pscore < cfg.ngramGate {
-                                continue
-                            }
-                            let c: str = "${result.beat} ${punch}"
-                            if c.len() <= 240u64 && !cands.contains(c.clone()) {
-                                cands.push(c)
-                                used_ngram.push(punch)
+                        if label != "blocked" && label != "failure" {
+                            let sb: str = "${state} ${result.beat}"
+                            let seed: u64 = session.updatedAt % 100000u64 + i * 7u64
+                            let rng: std.rand.Rng = std.rand.seeded(seed)
+                            let haystack: str = "${state} ${result.beat}"
+                            for _ in 0..16u64 {
+                                let punch: str = ng_generate(ng, ng_vocab, label, 28u64, mut rng)
+                                if punch.len() < 12u64 || !punch_is_safe(punch.clone(), haystack) || used_ngram.contains(punch.clone()) {
+                                    continue
+                                }
+                                let pscore: f32 = punch_rank_score(pr, sb, punch)
+                                if pscore >= cfg.ngramGate {
+                                    let c: str = "${result.beat} ${punch}"
+                                    if c.len() <= 240u64 && !cands.contains(c.clone()) {
+                                        cands.push(c)
+                                        used_ngram.push(punch)
+                                    }
+                                }
                             }
                         }
                     },

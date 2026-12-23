@@ -28,3 +28,4 @@ if [ -f ../../../models/session-gru.bin ] && [ -f ../../../models/session-vocab.
   ./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives.jsonl 300 0.8 3
 fi
 ./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7 data/gen-negatives.jsonl
+./tweed_train train-punch-ranker ../../corpus/punchline-pairs.jsonl data/punch-ranker.bin 25 7
