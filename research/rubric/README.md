@@ -47,3 +47,19 @@ all 51 states; `live-slot-results.jsonl` contains the 10 live cards. Results:
 - slot generator (shipped): context 5.0, grounded 5.0, funny 5.0, tweet 5.0;
   **51/51 pass**; **uncovered 12/12 pass**; **live 10/10 pass** (all labels 5.0,
   one frame per feed card for variety).
+
+
+## Independent blind judge packet (pending)
+
+For a genuinely independent check, use the blind packet instead of the internal
+rubric:
+
+- `INDEPENDENT_JUDGE.md` — frozen instructions and scoring thresholds
+- `independent-judge-packet.jsonl` — 51 held-out/uncovered states, 102 anonymized
+  A/B candidates (current generator or baseline, order hashed)
+- `independent-judge-key.jsonl` — mapping; do not open until labels are fixed
+- `live-judge-packet.jsonl` — 10 current live cards for blind scoring
+
+The internal automated rubric v3 currently reports 51/51 generator pass and 10/10
+live pass; those numbers are not a substitute for independent labels. Labels in
+the blind packet are intentionally empty and await a human/external judge.

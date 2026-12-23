@@ -24,7 +24,7 @@ The feed is a stored artifact. The bridge regenerates it when the file is stale 
 `POST /api/generate`, and the extension renders the latest feed. Each generated post is
 scored by the distilled ranker, which also chooses the session's active `controls` mask
 (`reply`, `continue`, `approve`, `open`, `hold`, `fork`). The bridge expands the grounded beat with a **tiny learned slot-frame context
-generator** (`models/slot-frames.tsv`, 8.4 KB, 158 templates mined from train-only
+generator** (`models/slot-frames.tsv`, 8.4 KB, 155 templates mined from train-only
 teacher punchlines), which fills session-derived keywords into safe grammatical
 frames and is the primary writer. When no safe generator candidate is found, the
 context bank (`models/context-bank.tsv`, 4,025 train-only teacher lines) and safe

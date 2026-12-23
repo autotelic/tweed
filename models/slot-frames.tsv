@@ -19,7 +19,6 @@ progress	this is between me and the {X}.
 progress	do not intervene, I have the {X}.
 finished	I would like a word with the {X}.
 finished	That is the entire arc of my {X} here.
-progress	you don't have to do anything, which is the {X}.
 finished	merge it before someone makes the {X} optional again.
 finished	Merge the {X}, or read what I did there first?
 progress	do not open the {X}.
@@ -90,7 +89,6 @@ blocked	The {X} is honest; the product is not.
 blocked	the report did the {X}.
 approval	The {X} are the only part I'd show you.
 approval	The {X} has the bug; the run has the alibi.
-finished	The {X} install took nothing, not even the mess.
 progress	the {X} is right and I am taking notes.
 progress	the {X} is doing exactly what it was told.
 progress	my {X} are more committed than I am.
@@ -119,7 +117,6 @@ progress	One path kept the {X}; the other kept the door open.
 progress	The {X} filter was there, on the path I didn't open.
 approval	{X} is a small column with a long memory.
 approval	the {X} can name everyone I broke.
-approval	a new import is a confession the {X} files for me.
 approval	the {X} has opinions about my diff and it has never met me.
 finished	I wrote the {X} one and called it a guess.
 finished	the code was fine; the {X} wasn't.

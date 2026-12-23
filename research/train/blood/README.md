@@ -181,7 +181,7 @@ Explored and not promoted:
 
 ## Tiny slot-frame context generator (shipped)
 
-`models/slot-frames.tsv` contains 158 train-only frames mined from combined
+`models/slot-frames.tsv` contains 155 train-only frames mined from combined
 teacher punchlines by replacing one context-matched keyword with `{X}`, keeping
 only generic non-slot vocabulary and restrictive noun-slot/verb-agreement
 positions. The bridge generates candidates by filling frames with up to 8

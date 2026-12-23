@@ -12,7 +12,7 @@ Built by `research/train/blood`:
 | `punch-ranker.bin` | 32 KB | state+beat -> punchline gate/ranker |
 | `punch-vocab.txt` | 14 KB | 2048-token vocab for ngram / punchline models |
 | `context-bank.tsv` | 270 KB | 4,025 train-only teacher/action punchlines: label, punchline |
-| `slot-frames.tsv` | 8.4 KB | 158 train-only slot-frame templates for the context-conditioned generator |
+| `slot-frames.tsv` | 8.4 KB | 155 train-only slot-frame templates for the context-conditioned generator |
 
 `ranker.bin` is trained on `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled
 rows) with mismatch negatives, AI-slop templates, and 400 hard negatives sampled from
@@ -90,7 +90,7 @@ is retained as a fallback behind the shipped slot-frame generator.
 
 ## Shipped tiny context-conditioned generator
 
-`models/slot-frames.tsv` (158 frames, 8.4 KB; one frame used per feed card) is mined from train-only combined
+`models/slot-frames.tsv` (155 frames, 8.4 KB; one frame used per feed card) is mined from train-only combined
 teacher punchlines: each frame replaces one context-matched keyword with `{X}`,
 keeps only generic non-slot vocabulary, and restricts the slot to a noun position
 with number/verb agreement. The bridge (`generate_slot_punchline`) extracts up to
