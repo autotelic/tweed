@@ -179,34 +179,40 @@ Explored and not promoted:
 - expanded fun2 action-conditioned post pairs (`prep-post-pairs`, 1,423 train /
   219 eval) also did not produce a promotable GRU
 
-## Context-conditioned reranker (experiment, not promoted)
+## Context-conditioned reranker (rubric experiment, not promoted)
 
 A second tiny learned reranker (`train-context-ranker` / `eval-context-ranker`)
-scores bank candidates with morphological session-keyword features (title/beat/state
-match counts, rarity buckets, specific-match/unknown/code counts, same-label signal)
-trained on fun2 positives vs fun1 rows + 3 same-label mismatch negatives each.
+scores bank candidates from title/beat/state keyword features plus lexical style.
+It is trained on a **rubric-labeled** target: context match weighted like the
+shipped selector (beat/title/state rarity-weighted matches) times the teacher fun
+label, with three same-label mismatch negatives per positive row.
 
 ```sh
 ./tweed_train train-context-ranker data/comb/context-all.jsonl data/comb/punch-vocab.txt data/comb/context-ranker.bin 30 7
 ./tweed_train eval-context-ranker data/comb/context-ranker.bin data/comb/punch-vocab.txt \
   ../../../models/context-bank.tsv ../../../models/punch-ranker.bin \
-  ../../corpus/punch-combined-eval.jsonl 0.1
+  ../../corpus/punch-combined-eval.jsonl 0.25
 ```
 
-Held-out pair metrics: acc `0.748`, AUC `0.854`, pos `0.481`, neg `0.183`,
-mismatch `0.020`. Held-out action rubric (719 rows; includes the 12 states with no
-context-bank lexical match such as `.npmrc` finished and `V1 extracts` approval):
+Held-out pair metrics: acc `0.596`, AUC `0.804`, pos `0.535`, neg `0.368`,
+mismatch `0.040`. Held-out action rubric (719 rows, including the 12 uncovered
+states):
 
-- selected `641/719 (89.2%)`; grounded `641`
-- avg matched context tokens `1.41`
-- funny avg `0.629`; `funny@0.5` `410/641`
-- uncovered `78` (12 base no-lexical-match states + 66 state/threshold misses)
+- selected `707/719 (98.3%)`; grounded `707`
+- avg matched context tokens `1.51`
+- funny avg `0.572`; `funny@0.5` `398/707`
+- uncovered `12` — the same `.npmrc` finished and `V1 extracts` approval states with
+  no lexical bank match (all other 707 action states selected)
+- compared with the shipped heuristic selector: same 707 coverage, higher average
+  matched tokens (1.51 vs 1.27) and measured funny proxy 0.572
 
-It was **not promoted**: on live sessions it selected off-context but high-lexical
-lines (e.g. `there is no second slice in this loaf...` for the refactor question,
-`Screenshot the footer...` for enterprise readiness), while the shipped context-bank
-selector had higher held-out coverage `707/719 (98.3%)` and 10/10 live context-fit
-cards. The training/eval commands remain for the next learned-for-context iteration.
+**Promotion test failed**: live sessions still produced off-context lines
+(e.g. `the rest of the pull request files still need domain-driven design...` for
+the refactor question, `Review and confirm it covers what you need...` for enterprise
+readiness, and `I spent the day putting the word OR between list items...` for Slack
+triage). Because the criterion required 10/10 live summaries without off-context
+lines, the reranker was not promoted and `models/context-ranker.bin` is intentionally
+not shipped. The shipped context-bank selector remains live at 10/10 context-fit cards.
 
 ## Tiny distilled ranker + control head
 

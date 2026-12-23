@@ -792,6 +792,26 @@ pub fn add_context_rank_features(
     let title_c: Vec<str> = ctx_content(title)
     let beat_c: Vec<str> = ctx_content(beat)
     let state_c: Vec<str> = ctx_content(state)
+    let all_toks: Vec<str> = ctx_tokens(punch)
+    let prev: str = ""
+    for i in 0..all_toks.len() {
+        let tok: str = all_toks[i]
+        feats.push(feature_index("cp:${tok}", dim))
+        if i > 0u64 {
+            feats.push(feature_index("cpb:${prev}_${tok}", dim))
+        }
+        prev = tok.clone()
+    }
+    let words: u64 = all_toks.len()
+    feats.push(feature_index("clen:${punch.len() / 40u64}", dim))
+    feats.push(feature_index("cwc:${if words > 20u64 { 20u64 } else { words }}", dim))
+    if punch.ends_with(".") { feats.push(feature_index("cdot:1", dim)) }
+    if punch.contains("?") || punch.contains("!") { feats.push(feature_index("cpunct:1", dim)) }
+    if punch.len() > 0u64 {
+        let b0: u8 = punch.byte(0u64)
+        if b0 >= 97u8 && b0 <= 122u8 { feats.push(feature_index("clower:1", dim)) }
+    }
+    if punch.contains("—") || punch.contains(";") || punch.contains(":") { feats.push(feature_index("cdash:1", dim)) }
     let seen: Vec<str> = Vec.with_capacity(16u64)
     let bcount: u64 = 0u64
     let tcount: u64 = 0u64
@@ -846,6 +866,8 @@ pub fn add_context_rank_features(
     feats.push(feature_index("cr:bq:${if bq > 12u64 { 12u64 } else { bq }}", dim))
     feats.push(feature_index("cr:tq:${if tq > 12u64 { 12u64 } else { tq }}", dim))
     feats.push(feature_index("cr:sq:${if sq > 12u64 { 12u64 } else { sq }}", dim))
+    let qscaled: u64 = ((bsum * 2.0f32 + tsum * 2.0f32 + ssum * 0.6f32) * 2.0f32).to_u64()
+    feats.push( feature_index("cr:q:${if qscaled > 80u64 { 80u64 } else { qscaled }}", dim))
     feats.push(feature_index("cr:spec:${if specific > 4u64 { 4u64 } else { specific }}", dim))
     feats.push(feature_index("cr:unk:${if unknown > 4u64 { 4u64 } else { unknown }}", dim))
     feats.push(feature_index("cr:code:${if code > 2u64 { 2u64 } else { code }}", dim))
@@ -919,6 +941,27 @@ fn load_vocab_maps(vocab_path: str) -> (std.Map<str, u16>, std.Set<str>) needs {
     (ids, generic)
 }
 
+fn ctx_rubric_target(title: str, beat: str, state: str, punch: str, fun_good: bool, vocab_ids: std.Map<str, u16>) -> f32 {
+    let title_c: Vec<str> = ctx_content(title)
+    let beat_c: Vec<str> = ctx_content(beat)
+    let state_c: Vec<str> = ctx_content(state)
+    let seen: Vec<str> = Vec.with_capacity(16u64)
+    let q: f32 = 0.0f32
+    for tok in ctx_content(punch) {
+        if seen.contains(tok.clone()) { continue }
+        seen.push(tok.clone())
+        let wb: f32 = ctx_match_weight(beat_c, tok.clone(), vocab_ids)
+        if wb > 0.0f32 { q += wb * 2.0f32; continue }
+        let wt: f32 = ctx_match_weight(title_c, tok.clone(), vocab_ids)
+        if wt > 0.0f32 { q += wt * 2.0f32; continue }
+        let ws: f32 = ctx_match_weight(state_c, tok.clone(), vocab_ids)
+        if ws > 0.0f32 { q += ws * 0.6f32 }
+    }
+    let ctx01: f32 = 1.0f32 / (1.0f32 + std.f32.exp(-(q - 3.5f32)))
+    let ff: f32 = if fun_good { 1.0f32 } else { 0.45f32 }
+    ctx01 * ff
+}
+
 fn ctx_has_bt_match(title: str, beat: str, state: str, punch: str, vocab_ids: std.Map<str, u16>) -> bool {
     let title_c: Vec<str> = ctx_content(title)
     let beat_c: Vec<str> = ctx_content(beat)
@@ -964,20 +1007,19 @@ pub fn train_context_ranker(
             let row: PunchJudge = rows[idx]
             let fun: u64 = row.fun ?? 1u64
             let pos: bool = fun >= 2u64
-            let y: f32 = if pos { 1.0f32 } else { 0.0f32 }
-            let wt: f32 = if pos { 2.5f32 } else { 1.0f32 }
             let title: str = "${row.project} ${row.task}"
             let state: str = "${row.project} ${row.task} ${row.ask} ${row.context} ${row.beat}"
-            if !pos || ctx_has_bt_match(title.clone(), row.beat.clone(), state.clone(), row.punchline.clone(), vocab_ids) {
-                ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), row.label.clone(), row.punchline.clone(), vocab_ids, generic, y, wt, lr, wd)
-            }
+            let y: f32 = ctx_rubric_target(title.clone(), row.beat.clone(), state.clone(), row.punchline.clone(), pos, vocab_ids)
+            let wt: f32 = if pos { 2.5f32 } else { 1.0f32 }
+            ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), row.label.clone(), row.punchline.clone(), vocab_ids, generic, y, wt, lr, wd)
             let offs: [u64; 3] = [37u64, 101u64, 211u64]
             for off in offs {
                 let other: u64 = (idx + off) % rows.len()
                 if other != idx {
                     let orow: PunchJudge = rows[other]
                     if orow.punchline != row.punchline {
-                        ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), orow.label.clone(), orow.punchline.clone(), vocab_ids, generic, 0.0f32, 1.2f32, lr, wd)
+                        let yn: f32 = ctx_rubric_target(title.clone(), row.beat.clone(), state.clone(), orow.punchline.clone(), false, vocab_ids)
+                        ctx_update(mut model, title.clone(), row.beat.clone(), state.clone(), row.label.clone(), orow.label.clone(), orow.punchline.clone(), vocab_ids, generic, yn, 0.8f32, lr, wd)
                     }
                 }
             }
