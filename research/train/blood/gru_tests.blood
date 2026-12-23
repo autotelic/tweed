@@ -94,7 +94,7 @@ test "gru analytic gradients match finite differences" {
     let grads: Vec<f32> = gru_zeros(n)
     let ws: GruWorkspace = gru_workspace(cfg, seq)
     gru_forward_seq(cfg, params, data, 0u64, seq, mut ws)
-    gru_backward_seq(cfg, params, data, 0u64, seq, mut grads, mut ws, 1.0f32)
+    gru_backward_seq(cfg, params, data, 0u64, seq, 0u64, mut grads, mut ws, 1.0f32)
     let indices: Vec<u64> = [
         0u64,
         gru_wz_off(cfg),

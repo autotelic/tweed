@@ -5,6 +5,7 @@ It reads the Anomaly tweet corpus plus the fun handoff posts and trains either:
 
 - a byte-level GRU (`train-gru` / `sample-gru`), or
 - a word/punctuation-token GRU with a 2048-token vocabulary (`train-wgru` / `sample-wgru`),
+- a session-state-conditioned word GRU that predicts controls + post (`train-session` / `sample-session`),
 - plus the original fixed-window byte MLP (`train` / `sample`) kept for comparison.
 
 Corpus preparation and tokenization are also Blood (`prep.blood`); there is no
@@ -28,7 +29,16 @@ sh research/train/blood/build.sh
 
 That writes `data/tweets.txt`, `data/fun-posts.txt`, `data/corpus.txt`,
 `data/vocab.txt` (id 0 = `<unk>`, id 10 = `<eol>`), and `data/words.u16`
-(little-endian u16 token ids).
+(little-endian u16 token ids). When `research/data/mlx-fun/{train,valid}.jsonl`
+exists, it also writes the session-conditioned stream:
+
+- `data/session-vocab.txt` — word ids start at 32; 1 = `<sep>`, 2..7 = control-on tokens,
+  8,9,11..14 = control-off tokens, 10 = `<eol>`
+- `data/sessions-train.u16` / `sessions-valid.u16` — per line:
+  `header tokens, <sep>, 6 control tokens, <sep>, post tokens, <eol>`
+
+The header is `project + task + ask + compact context`; the label is **not** in the
+header, so the model learns to infer controls from the state itself.
 
 ## Train and sample
 
@@ -42,7 +52,15 @@ cd research/train/blood
 # byte-level GRU
 ./tweed_train train-gru data/tweets.txt gru.bin 30000 2 32 16 64 0.003 1
 ./tweed_train sample-gru gru.bin "" 10 140 0.7 3
+
+# session-state -> controls + post
+./tweed_train train-session data/sessions-train.u16 data/sessions-valid.u16 session.bin 4000 2 32 16 64 0.003 1 0.995
+./tweed_train sample-session session.bin data/session-vocab.txt "jig balance rollover review the fix the rollover timeout fix is green tests added" 5 50 0.7 3 40
 ```
+
+`train-session` uses masked loss (header tokens are context only), linear warmup + decay
+LR, and EMA shadow weights. `sample-session` predicts each of the six control slots by
+comparing the on/off logits, then samples the post until `<eol>`.
 
 Argument orders:
 
@@ -75,6 +93,8 @@ gradient-norm clipping.
 | byte GRU hidden 64, emb 16 | 36,288 | 30,000 | 195 s | 5.55 -> 1.85 |
 | word GRU hidden 64, emb 16, vocab 2048 | 181,440 | 8,000 | 73 s | 7.63 -> 3.73 |
 | word GRU hidden 80, emb 20, vocab 2048 | 231,088 | 20,000 | 229 s | 7.62 -> 3.86 |
+| session-conditioned GRU hidden 64, emb 16 | 181,440 | 1,000 | 35 s | 7.63 -> 3.70 |
+| session-conditioned GRU hidden 64, emb 16 | 181,440 | 4,000 | 138 s | 7.63 -> 3.59 |
 
 The word model is a real step up: it produces grammatical handoff-post shapes
 (`nothing needed`, `review and merge`, `tests updated`) rather than character
@@ -87,7 +107,7 @@ not just lower cross-entropy.
 
 - `main.blood` — MLP, GRU CLI commands, shared softmax/sampling/token decoding.
 - `gru.blood` — GRU forward, BPTT backward, Adam, line-based training, generation.
-- `prep.blood` — Blood corpus prep and tokenizer.
+- `prep.blood` — Blood corpus prep, tokenizer, and session-pair dataset builder.
 - `main_tests.blood`, `gru_tests.blood` — MLP/GRU/tokenizer tests, including a
   finite-difference gradient check for the GRU.
 - `build.sh` — test/check/lint/build/prep gate.

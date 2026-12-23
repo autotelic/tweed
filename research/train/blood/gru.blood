@@ -22,6 +22,12 @@ pub fn gru_default() -> GruConfig {
     }
 }
 
+pub const SEP_ID: u16 = 1u16
+pub const ON_IDS: [u16; 6] = [2u16, 3u16, 4u16, 5u16, 6u16, 7u16]
+pub const OFF_IDS: [u16; 6] = [8u16, 9u16, 11u16, 12u16, 13u16, 14u16]
+pub const EOL_ID: u16 = 10u16
+pub const WORD_START: u64 = 32u64
+
 pub fn gru_e_off() -> u64 { 0u64 }
 
 pub fn gru_wz_off(cfg: GruConfig) -> u64 { cfg.vocab * cfg.emb }
@@ -241,6 +247,7 @@ pub fn gru_backward_seq(
     data: [u16],
     pos: u64,
     seq: u64,
+    start_t: u64,
     mut grads: [f32],
     mut ws: GruWorkspace,
     scale: f32,
@@ -367,6 +374,7 @@ pub fn gru_backward_seq(
 
 pub fn gru_adam_step(
     cfg: GruConfig,
+    lr: f32,
     mut params: [f32],
     grads: [f32],
     mut m: [f32],
@@ -392,7 +400,7 @@ pub fn gru_adam_step(
         v[i] = vi
         let mhat: f32 = mi / b1t
         let vhat: f32 = vi / b2t
-        params[i] -= cfg.lr * mhat / (std.f32.sqrt(vhat) + eps)
+        params[i] -= lr * mhat / (std.f32.sqrt(vhat) + eps)
     }
 }
 
@@ -417,6 +425,17 @@ pub fn gru_lines(data: [u16]) -> (Vec<u64>, Vec<u64>) {
         lengths.push(data.len() - start)
     }
     (starts, lengths)
+}
+
+fn gru_lr_at(cfg: GruConfig, step: u64, steps: u64) -> f32 {
+    let total: f32 = if steps > 1u64 { (steps - 1u64).to_f32() } else { 1.0f32 }
+    let progress: f32 = step.to_f32() / total
+    if progress < 0.05f32 {
+        cfg.lr * (0.1f32 + 0.9f32 * (progress / 0.05f32))
+    } else {
+        let decay: f32 = (progress - 0.05f32) / 0.95f32
+        cfg.lr * (0.1f32 + 0.9f32 * (1.0f32 - decay))
+    }
 }
 
 pub fn gru_train(
@@ -464,7 +483,7 @@ pub fn gru_train(
                     let target: u64 = data[pos + t + 1u64].to_u64()
                     loss += -std.f32.ln(ws.probs[t * cfg.vocab + target])
                 }
-                gru_backward_seq(cfg, params, data, pos, chunk, mut grads, mut ws, scale)
+                gru_backward_seq(cfg, params, data, pos, chunk, 0u64, mut grads, mut ws, scale)
                 for i in 0..h {
                     carry[i] = ws.hs[chunk * h + i]
                 }
@@ -472,10 +491,187 @@ pub fn gru_train(
                 off += chunk
             }
         }
-        gru_adam_step(cfg, mut params, grads, mut m, mut v, step + 1u64)
+        gru_adam_step(cfg, gru_lr_at(cfg, step, steps), mut params, grads, mut m, mut v, step + 1u64)
         last_loss = if tokens > 0u64 { loss / tokens.to_f32() } else { 0.0f32 }
     }
     last_loss
+}
+
+pub fn gru_train_pairs(
+    cfg: GruConfig,
+    mut params: Vec<f32>,
+    data: [u16],
+    steps: u64,
+    batch: u64,
+    seq: u64,
+    ema_decay: f32,
+    mut rng: std.rand.Rng,
+) -> f32 {
+    let n: u64 = gru_param_count(cfg)
+    let grads: Vec<f32> = gru_zeros(n)
+    let m: Vec<f32> = gru_zeros(n)
+    let v: Vec<f32> = gru_zeros(n)
+    let ema: Vec<f32> = params.clone()
+    let ws: GruWorkspace = gru_workspace(cfg, seq)
+    let h: u64 = cfg.hidden
+    let carry: Vec<f32> = gru_zeros(h)
+    let scale: f32 = 1.0f32 / (batch * seq).to_f32()
+    let lines: (Vec<u64>, Vec<u64>) = gru_lines(data)
+    let starts: Vec<u64> = lines.0
+    let lengths: Vec<u64> = lines.1
+    let nlines: u64 = starts.len()
+    let last_loss: f32 = 0.0f32
+    for step in 0..steps {
+        for i in 0..n {
+            grads[i] = 0.0f32
+        }
+        let loss: f32 = 0.0f32
+        let tokens: u64 = 0u64
+        for _ in 0..batch {
+            let li: u64 = rng.below(nlines)
+            let s: u64 = starts[li]
+            let len: u64 = lengths[li]
+            let target_start: u64 = find_sep(data, s, len)
+            if target_start >= len {
+                continue
+            }
+            for i in 0..h {
+                carry[i] = 0.0f32
+            }
+            let off: u64 = 0u64
+            while off < len {
+                let remain: u64 = len - off
+                let chunk: u64 = if remain > seq { seq } else { remain }
+                let pos: u64 = s + off
+                gru_forward_seq_from(cfg, params, data, pos, chunk, carry, mut ws)
+                for t in 0..chunk {
+                    if off + t >= target_start {
+                        let target: u64 = data[pos + t + 1u64].to_u64()
+                        loss += -std.f32.ln(ws.probs[t * cfg.vocab + target])
+                        tokens += 1u64
+                    }
+                }
+                let local_start: u64 = if target_start > off { target_start - off } else { 0u64 }
+                gru_backward_seq(cfg, params, data, pos, chunk, local_start, mut grads, mut ws, scale)
+                for i in 0..h {
+                    carry[i] = ws.hs[chunk * h + i]
+                }
+                off += chunk
+            }
+        }
+        gru_adam_step(cfg, gru_lr_at(cfg, step, steps), mut params, grads, mut m, mut v, step + 1u64)
+        if ema_decay > 0.0f32 {
+            for i in 0..n {
+                ema[i] = ema_decay * ema[i] + (1.0f32 - ema_decay) * params[i]
+            }
+        }
+        last_loss = if tokens > 0u64 { loss / tokens.to_f32() } else { 0.0f32 }
+    }
+    if ema_decay > 0.0f32 {
+        for i in 0..n {
+            params[i] = ema[i]
+        }
+    }
+    last_loss
+}
+
+fn find_sep(data: [u16], start: u64, len: u64) -> u64 {
+    for i in 0..len {
+        if data[start + i] == SEP_ID {
+            return i
+        }
+    }
+    len
+}
+
+pub fn gru_eval_pairs(
+    cfg: GruConfig,
+    params: [f32],
+    data: [u16],
+    max_lines: u64,
+    seq: u64,
+) -> f32 {
+    let ws: GruWorkspace = gru_workspace(cfg, seq)
+    let h: u64 = cfg.hidden
+    let carry: Vec<f32> = gru_zeros(h)
+    let lines: (Vec<u64>, Vec<u64>) = gru_lines(data)
+    let starts: Vec<u64> = lines.0
+    let lengths: Vec<u64> = lines.1
+    let count: u64 = if starts.len() < max_lines { starts.len() } else { max_lines }
+    let loss: f32 = 0.0f32
+    let tokens: u64 = 0u64
+    for li in 0..count {
+        let s: u64 = starts[li]
+        let len: u64 = lengths[li]
+        let target_start: u64 = find_sep(data, s, len)
+        if target_start >= len {
+            continue
+        }
+        for i in 0..h {
+            carry[i] = 0.0f32
+        }
+        let off: u64 = 0u64
+        while off < len {
+            let remain: u64 = len - off
+            let chunk: u64 = if remain > seq { seq } else { remain }
+            let pos: u64 = s + off
+            gru_forward_seq_from(cfg, params, data, pos, chunk, carry, mut ws)
+            for t in 0..chunk {
+                if off + t >= target_start {
+                    let target: u64 = data[pos + t + 1u64].to_u64()
+                    loss += -std.f32.ln(ws.probs[t * cfg.vocab + target])
+                    tokens += 1u64
+                }
+            }
+            for i in 0..h {
+                carry[i] = ws.hs[chunk * h + i]
+            }
+            off += chunk
+        }
+    }
+    if tokens > 0u64 { loss / tokens.to_f32() } else { 0.0f32 }
+}
+
+pub fn gru_generate_controlled(
+    cfg: GruConfig,
+    params: [f32],
+    prompt_tokens: [u16],
+    max_post: u64,
+    temp: f32,
+    top_k: u64,
+    mut rng: std.rand.Rng,
+) -> (Vec<u16>, Vec<u16>) {
+    let h: u64 = cfg.hidden
+    let v: u64 = cfg.vocab
+    let hstate: Vec<f32> = gru_zeros(h)
+    let z: Vec<f32> = gru_zeros(h)
+    let r: Vec<f32> = gru_zeros(h)
+    let n: Vec<f32> = gru_zeros(h)
+    let logits: Vec<f32> = gru_zeros(v)
+    let probs: Vec<f32> = gru_zeros(v)
+    for i in 0..prompt_tokens.len() {
+        gru_step(cfg, params, prompt_tokens[i], mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    }
+    let controls: Vec<u16> = Vec.with_capacity(6u64)
+    for slot in 0..6u64 {
+        let on: u16 = ON_IDS[slot]
+        let off: u16 = OFF_IDS[slot]
+        let chosen: u16 = if logits[on.to_u64()] >= logits[off.to_u64()] { on } else { off }
+        controls.push(chosen)
+        gru_step(cfg, params, chosen, mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    }
+    gru_step(cfg, params, SEP_ID, mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    let post: Vec<u16> = Vec.with_capacity(max_post)
+    for _ in 0..max_post {
+        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, mut probs, mut rng)
+        let tok: u16 = next.to_u16()
+        if tok == EOL_ID {
+            break
+        }
+        post.push(tok)
+        gru_step(cfg, params, tok, mut hstate, mut z, mut r, mut n, mut logits, mut probs)
+    }
+    (controls, post)
 }
 
 /// Advance one byte through the GRU in place and return next-byte probabilities.

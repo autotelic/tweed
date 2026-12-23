@@ -11,3 +11,6 @@ blood lint .
 blood build tweed_train.main -o tweed_train
 mkdir -p data
 ./tweed_train prep ../../corpus/anomaly-tweets.jsonl ../../corpus/fun-handoff-posts.txt data
+if [ -f ../../data/mlx-fun/train.jsonl ] && [ -f ../../data/mlx-fun/valid.jsonl ]; then
+  ./tweed_train prep-sessions ../../data/mlx-fun/train.jsonl ../../data/mlx-fun/valid.jsonl data
+fi

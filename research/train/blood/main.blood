@@ -566,6 +566,117 @@ fn decode_tokens(ids: [u16], vocab: [str]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
+fn read_u16_stream(path: str) -> Vec<u16> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    let count: u64 = raw.len() / 2u64
+    let data: Vec<u16> = Vec.with_capacity(count)
+    for i in 0..count {
+        let lo: u16 = raw[i * 2u64].to_u16()
+        let hi: u16 = raw[i * 2u64 + 1u64].to_u16()
+        data.push(lo | (hi << 8u16))
+    }
+    data
+}
+
+fn vocab_index(vocab: [str]) -> std.Map<str, u16> {
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab.len() {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    ids
+}
+
+fn controls_text(controls: [u16]) -> str {
+    let names: [str; 6] = ["reply", "continue", "approve", "open", "hold", "fork"]
+    let out: str = ""
+    for slot in 0..6u64 {
+        if controls[slot] == ON_IDS[slot] {
+            if out.len() > 0u64 {
+                out.push(",")
+            }
+            out.push(names[slot])
+        }
+    }
+    out
+}
+
+fn run_prep_sessions_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 4u64 {
+        print_line("prep-sessions needs <train.jsonl> <valid.jsonl> <out-dir>")?
+        return ()
+    }
+    run_prep_sessions(args[1], args[2], args[3])?
+}
+
+fn run_train_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 4u64 {
+        print_line("train-session needs <train.u16> <valid.u16> <out>")?
+        return ()
+    }
+    let train: Vec<u16> = read_u16_stream(args[1])?
+    let valid: Vec<u16> = read_u16_stream(args[2])?
+    if train.len() < 32u64 || valid.len() < 16u64 {
+        print_line("session corpus too short")?
+        return ()
+    }
+    let steps: u64 = if args.len() > 4u64 { parse_u64(args[4], 3000u64) } else { 3000u64 }
+    let batch: u64 = if args.len() > 5u64 { parse_u64(args[5], 2u64) } else { 2u64 }
+    let seq: u64 = if args.len() > 6u64 { parse_u64(args[6], 32u64) } else { 32u64 }
+    let emb: u64 = if args.len() > 7u64 { parse_u64(args[7], 16u64) } else { 16u64 }
+    let hidden: u64 = if args.len() > 8u64 { parse_u64(args[8], 64u64) } else { 64u64 }
+    let lr: f32 = if args.len() > 9u64 { parse_f32(args[9], 0.003f32) } else { 0.003f32 }
+    let seed: u64 = if args.len() > 10u64 { parse_u64(args[10], 1u64) } else { 1u64 }
+    let ema: f32 = if args.len() > 11u64 { parse_f32(args[11], 0.995f32) } else { 0.995f32 }
+    let cfg: GruConfig = GruConfig {
+        emb,
+        hidden,
+        vocab: 2048u64,
+        lr,
+        weight_decay: 0.00001f32,
+    }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let params: Vec<f32> = gru_init(cfg, mut rng)
+    let before: f32 = gru_eval_pairs(cfg, params, valid, 64u64, seq)
+    let loss: f32 = gru_train_pairs(cfg, mut params, train, steps, batch, seq, ema, mut rng)
+    let after: f32 = gru_eval_pairs(cfg, params, valid, 64u64, seq)
+    save_gru(args[3], cfg, params)?
+    print_line("trained session GRU ${gru_param_count(cfg)} params for ${steps} steps; valid loss ${before} -> ${after} (last batch ${loss})")?
+}
+
+fn run_sample_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 4u64 {
+        print_line("sample-session needs <model> <vocab> <prompt> [n] [max] [temp] [seed] [top_k]")?
+        return ()
+    }
+    let cfg: GruConfig = gru_config_from_model(args[1])?
+    let params: Vec<f32> = load_gru(args[1])?
+    let vtext: str = std.sys.Fs.read_text(args[2])?
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = vocab_index(vocab)
+    let prompt: str = args[3]
+    let prompt_tokens: Vec<u16> = Vec.with_capacity(64u64)
+    for tok in tokenize_line(prompt) {
+        prompt_tokens.push(ids.lookup_str(tok.clone()) ?? 0u16)
+    }
+    prompt_tokens.push(SEP_ID)
+    let n: u64 = if args.len() > 4u64 { parse_u64(args[4], 3u64) } else { 3u64 }
+    let max_new: u64 = if args.len() > 5u64 { parse_u64(args[5], 64u64) } else { 64u64 }
+    let temp: f32 = if args.len() > 6u64 { parse_f32(args[6], 0.75f32) } else { 0.75f32 }
+    let seed: u64 = if args.len() > 7u64 { parse_u64(args[7], 2u64) } else { 2u64 }
+    let top_k: u64 = if args.len() > 8u64 { parse_u64(args[8], 40u64) } else { 40u64 }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    for _ in 0..n {
+        let out: (Vec<u16>, Vec<u16>) = gru_generate_controlled(cfg, params, prompt_tokens, max_new, temp, top_k, mut rng)
+        print_line("controls: ${controls_text(out.0)}")?
+        let text: Vec<u8> = decode_tokens(out.1, vocab)
+        let line: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len() + 1u64)
+        line.push_str("post: ")
+        line.push_bytes(text)
+        line.push_byte(10u8)
+        std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move line))?
+    }
+}
+
 fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let args: Vec<str> = std.os.args()
     if args.len() < 1u64 {
@@ -808,6 +919,9 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             out.push_byte(10u8)
             std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
         }        },
+        "prep-sessions" => run_prep_sessions_cli(args)?,
+        "train-session" => run_train_session(args)?,
+        "sample-session" => run_sample_session(args)?,
         _ => {
             print_line("unknown command: ${cmd}")?
         },
