@@ -69,10 +69,15 @@ comparing the on/off logits, then samples the post until `<eol>`.
 ## Punchline experiment
 
 `prep-punchlines` builds `state + beat -> punchline` pairs from
-`research/corpus/punchline-pairs.jsonl`. A 6,000-step hidden-64 GRU reached valid loss
-~4.25 and sampled prompt/transcript fragments, so it is **not promoted** into `models/`.
-The optional `models/punchline-gru.bin` inference path exists in the bridge for a future
-checkpoint, but the shipped feed uses grounded beat + ranker-selected sardonic tags.
+`research/corpus/punchline-pairs.jsonl`. Action-only mode (`prep-punchlines-action`, 517 train / 144 valid) with compact
+`label project task ask beat` conditioning and special-token masking reached valid loss
+~5.59 (overfit) and still produced word-level noise; full compact mode reached ~4.44.
+Neither is **promoted** into `models/`. `eval-punch` on 39 held-out action opencode
+sessions shows the model passes the current ranker gate often (52.6%), but the beat
+dominates the ranker score, so that is not sufficient evidence of punchline quality.
+The shipped feed therefore uses grounded beat + ranker-selected sardonic tags and the
+teacher-punchline retrieval bank (`models/punchline-bank.tsv`). The optional
+`models/punchline-gru.bin` inference path remains for a future checkpoint.
 
 ## Tiny distilled ranker + control head
 

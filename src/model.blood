@@ -455,7 +455,8 @@ fn m_sample(V: u64, logits: [f32], temp: f32, top_k: u64, mut probs: [f32], mut 
     let threshold: f32 = if top_k > 0u64 && top_k < V {
         let top: Vec<f32> = Vec.with_capacity(top_k)
         for i in 0..V {
-            let x: f32 = if i == 0u64 { neg_inf } else { logits[i] }
+            let masked: bool = i == 0u64 || (i < M_WORD_START && i != M_EOL_ID.to_u64())
+            let x: f32 = if masked { neg_inf } else { logits[i] }
             let n: u64 = top.len()
             if n < top_k {
                 top.push(x)
@@ -480,20 +481,21 @@ fn m_sample(V: u64, logits: [f32], temp: f32, top_k: u64, mut probs: [f32], mut 
         top[top_k - 1u64]
     } else { neg_inf }
     if temp <= 0.0f32 {
-        let best: u64 = 1u64
-        for i in 2..V {
+        let best: u64 = M_WORD_START
+        for i in M_WORD_START..V {
             if logits[i] > logits[best] { best = i }
         }
         return best
     }
     let inv: f32 = 1.0f32 / temp
-    let mx: f32 = logits[1]
-    for i in 1..V {
+    let mx: f32 = logits[M_WORD_START]
+    for i in M_WORD_START..V {
         if logits[i] > mx { mx = logits[i] }
     }
     let sum: f32 = 0.0f32
     for i in 0..V {
-        let val: f32 = if i == 0u64 || logits[i] < threshold { 0.0f32 } else { std.f32.exp((logits[i] - mx) * inv) }
+        let masked: bool = i == 0u64 || (i < M_WORD_START && i != M_EOL_ID.to_u64()) || logits[i] < threshold
+        let val: f32 = if masked { 0.0f32 } else { std.f32.exp((logits[i] - mx) * inv) }
         probs[i] = val
         sum += val
     }
@@ -605,4 +607,178 @@ pub fn generate_plain_posts(
         out.push(decode_model_tokens(post, vocab))
     }
     out
+}
+
+// ---- retrieval bank of teacher punchlines ----
+
+pub fn load_punchline_bank(path: str) -> Vec<(str, str, str)> needs { std.sys.Host } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let out: Vec<(str, str, str)> = Vec.with_capacity(1200u64)
+    for line in raw.lines() {
+        let t1: u64 = line.find("\t") ?? line.len()
+        if t1 >= line.len() {
+            continue
+        }
+        let rest: str = line[t1 + 1u64..line.len()].clone()
+        let t2rel: u64 = rest.find("\t") ?? rest.len()
+        if t2rel >= rest.len() {
+            continue
+        }
+        let label: str = line[0u64..t1].trim().clone()
+        let source: str = rest[0u64..t2rel].trim().clone()
+        let punch: str = rest[t2rel + 1u64..rest.len()].trim().clone()
+        if label.len() > 0u64 && punch.len() > 0u64 {
+            out.push((label, source, punch))
+        }
+    }
+    out
+}
+
+fn digits_supported(punch: str, haystack: str) -> bool {
+    let b: [u8] = punch
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c: u8 = b[i]
+        if c >= 48u8 && c <= 57u8 {
+            let start: u64 = i
+            while i < b.len() && b[i] >= 48u8 && b[i] <= 57u8 {
+                i += 1u64
+            }
+            let num: str = punch[start..i].clone()
+            if !haystack.contains(num) {
+                return false
+            }
+            continue
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn punch_is_safe(punch: str, haystack: str) -> bool {
+    if punch.len() < 8u64 || punch.len() > 190u64 {
+        return false
+    }
+    if punch.contains("`") || punch.contains("http") || punch.contains("://") || punch.contains("|") || punch.contains("<") || punch.contains(">") || punch.contains("\n") {
+        return false
+    }
+    digits_supported(punch, haystack)
+}
+
+const OVERLAP_STOPS: [str; 54] = [
+    "about", "after", "again", "already", "also", "because", "been", "before", "being",
+    "between", "could", "does", "doing", "from", "have", "having", "here", "into", "just",
+    "like", "more", "most", "much", "must", "only", "other", "over", "same", "should",
+    "some", "still", "such", "than", "that", "their", "them", "then", "there", "these",
+    "they", "thing", "this", "those", "through", "very", "what", "when", "where", "which",
+    "while", "will", "with", "would", "your",
+]
+
+fn is_overlap_stop(tok: str) -> bool {
+    for w in OVERLAP_STOPS {
+        if tok == w { return true }
+    }
+    false
+}
+
+fn overlap_tokens(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(64u64)
+    for tok in tokenize_model(m_lower(s)) {
+        if tok.len() < 4u64 {
+            continue
+        }
+        let alpha: bool = true
+        for i in 0..tok.len() {
+            let b: u8 = tok.byte(i)
+            if !((b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 39u8) {
+                alpha = false
+                break
+            }
+        }
+        if alpha && !is_overlap_stop(tok.clone()) {
+            out.push(tok.clone())
+        }
+    }
+    out
+}
+
+fn sim_overlap(a: [str], b: [str]) -> u64 {
+    let hits: u64 = 0u64
+    for x in b {
+        for y in a {
+            if x == y {
+                hits += 1u64
+                break
+            }
+        }
+    }
+    hits
+}
+
+fn str_in_list(list: [str], needle: str) -> bool {
+    for item in list {
+        if item == needle {
+            return true
+        }
+    }
+    false
+}
+
+pub fn best_bank_candidate(
+    ranker: RankModel,
+    bank: [(str, str, str)],
+    label: str,
+    state: str,
+    beat: str,
+    used_punches: [str],
+) -> Option<(str, f32, str)> {
+    let haystack: str = "${state} ${beat}"
+    let cur_tokens: Vec<str> = overlap_tokens(haystack)
+    let pool: Vec<(u64, str, str)> = Vec.with_capacity(512u64)
+    for entry in bank {
+        let entry_label: str = entry.0
+        if entry_label != label {
+            continue
+        }
+        let punch: str = entry.2
+        if str_in_list(used_punches, punch.clone()) || !punch_is_safe(punch, haystack) {
+            continue
+        }
+        let post: str = "${beat} ${punch}"
+        if post.len() > 240u64 {
+            continue
+        }
+        let punch_tokens: Vec<str> = overlap_tokens(punch)
+        if sim_overlap(cur_tokens, punch_tokens) == 0u64 {
+            continue
+        }
+        let source_tokens: Vec<str> = overlap_tokens(entry.1)
+        let sim: u64 = sim_overlap(cur_tokens, source_tokens)
+        if sim > 0u64 {
+            pool.push((sim, post, punch.clone()))
+        }
+    }
+    if pool.len() == 0u64 {
+        return .None
+    }
+    pool.sort_by(|a: (u64, str, str), b: (u64, str, str)| -> std.Ordering {
+        b.0.cmp(a.0)
+    })
+    let count: u64 = if pool.len() > 8u64 { 8u64 } else { pool.len() }
+    let best: str = ""
+    let best_punch: str = ""
+    let best_score: f32 = -1.0f32
+    for i in 0..count {
+        let cand: (u64, str, str) = pool[i]
+        let sc: f32 = rank_score(ranker, state, cand.1.clone())
+        if sc > best_score {
+            best_score = sc
+            best = cand.1.clone()
+            best_punch = cand.2.clone()
+        }
+    }
+    if best.len() == 0u64 {
+        return .None
+    }
+    .Some((best, best_score, best_punch))
 }

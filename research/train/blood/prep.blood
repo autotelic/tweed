@@ -576,6 +576,7 @@ pub fn run_prep_sessions_judged(path: str, out_dir: str) needs { std.sys.Host } 
 
 @derive(std.Json)
 struct PunchRow {
+    label: str = "",
     split: str,
     project: str,
     task: str,
@@ -586,6 +587,7 @@ struct PunchRow {
 }
 
 pub struct PunchPair {
+    label: str,
     split: str,
     project: str,
     task: str,
@@ -596,8 +598,7 @@ pub struct PunchPair {
 }
 
 fn punch_header(pair: PunchPair) -> str {
-    let state: str = "${trim_to(pair.project, 40u64)} ${trim_to(pair.task, 140u64)} ${trim_to(pair.ask, 100u64)}"
-    "${state} ${trim_to(pair.beat, 220u64)}"
+    "${pair.label} ${trim_to(pair.project, 32u64)} ${trim_to(pair.task, 120u64)} ${trim_to(pair.ask, 80u64)} ${trim_to(pair.beat, 200u64)}"
 }
 
 pub fn run_prep_punchlines(path: str, out_dir: str) needs { std.sys.Host } fails { std.sys.IoError } {
@@ -609,6 +610,7 @@ pub fn run_prep_punchlines(path: str, out_dir: str) needs { std.sys.Host } fails
         try {
             let row: PunchRow = std.json.decode<PunchRow>(line)?
             let pair: PunchPair = PunchPair {
+                label: normalize_text(row.label),
                 split: row.split.clone(),
                 project: normalize_text(row.project),
                 task: normalize_text(row.task),
@@ -675,4 +677,87 @@ pub fn run_prep_punchlines(path: str, out_dir: str) needs { std.sys.Host } fails
     }
     std.sys.Fs.write(std.path.join(out_dir, "punch-valid.u16"), std.bytes.Bytes.into_vec(move valid_raw))?
     print_line("wrote ${train.len()} punchline train pairs, ${valid.len()} valid pairs -> ${out_dir}")?
+}
+
+fn punch_header_action(pair: PunchPair) -> str {
+    "${pair.label} ${trim_to(pair.project, 32u64)} ${trim_to(pair.task, 120u64)} ${trim_to(pair.ask, 80u64)} ${trim_to(pair.beat, 200u64)}"
+}
+
+pub fn run_prep_punchlines_action(path: str, out_dir: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let train: Vec<PunchPair> = Vec.with_capacity(800u64)
+    let valid: Vec<PunchPair> = Vec.with_capacity(256u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        try {
+            let row: PunchRow = std.json.decode<PunchRow>(line)?
+            if row.label == "progress" || row.label.len() == 0u64 { continue }
+            let pair: PunchPair = PunchPair {
+                label: normalize_text(row.label),
+                split: row.split.clone(),
+                project: normalize_text(row.project),
+                task: normalize_text(row.task),
+                ask: normalize_text(row.ask),
+                context: normalize_text(row.context),
+                beat: normalize_text(row.beat),
+                punchline: normalize_text(row.punchline),
+            }
+            if pair.punchline.len() == 0u64 || pair.beat.len() == 0u64 { continue }
+            if row.split == "eval" { valid.push(pair) } else { train.push(pair) }
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+    }
+    let counts: std.Map<str, u64> = std.Map.new()
+    for pair in train {
+        for tok in tokenize_line(punch_header_action(pair)) {
+            let n: u64 = counts.lookup_str(tok.clone()) ?? 0u64
+            counts.insert_str_view(tok, n + 1u64)
+        }
+        for tok in tokenize_line(pair.punchline) {
+            let n: u64 = counts.lookup_str(tok.clone()) ?? 0u64
+            counts.insert_str_view(tok, n + 1u64)
+        }
+    }
+    let entries: Vec<(str, u64)> = counts.entries()
+    entries.sort_by(|a: (str, u64), b: (str, u64)| -> std.Ordering {
+        let by_count = b.1.cmp(a.1)
+        if by_count == .Equal { a.0.cmp(b.0) } else { by_count }
+    })
+    let vocab_size: u64 = 2048u64
+    let vocab: Vec<str> = Vec.with_capacity(vocab_size)
+    for _ in 0..vocab_size { vocab.push("<pad>") }
+    vocab[0] = "<unk>"
+    vocab[1] = "<sep>"
+    vocab[10] = "<eol>"
+    let next_id: u64 = WORD_START
+    for i in 0..entries.len() {
+        if next_id >= vocab_size { break }
+        if next_id == 10u64 { next_id += 1u64 }
+        if next_id >= vocab_size { break }
+        vocab[next_id] = entries[i].0.clone()
+        next_id += 1u64
+    }
+    write_lines(std.path.join(out_dir, "punch-vocab.txt"), vocab)?
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in WORD_START..vocab_size {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    let train_raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192u64)
+    for pair in train {
+        push_tokens(mut train_raw, punch_header_action(pair), ids)
+        train_raw.push_u16_le(SEP_ID)
+        push_tokens(mut train_raw, pair.punchline, ids)
+        train_raw.push_u16_le(EOL_ID)
+    }
+    std.sys.Fs.write(std.path.join(out_dir, "punch-train.u16"), std.bytes.Bytes.into_vec(move train_raw))?
+    let valid_raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2048u64)
+    for pair in valid {
+        push_tokens(mut valid_raw, punch_header_action(pair), ids)
+        valid_raw.push_u16_le(SEP_ID)
+        push_tokens(mut valid_raw, pair.punchline, ids)
+        valid_raw.push_u16_le(EOL_ID)
+    }
+    std.sys.Fs.write(std.path.join(out_dir, "punch-valid.u16"), std.bytes.Bytes.into_vec(move valid_raw))?
+    print_line("wrote ${train.len()} action punchline train pairs, ${valid.len()} valid pairs -> ${out_dir}")?
 }

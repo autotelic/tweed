@@ -18,6 +18,8 @@ mkdir -p data/judged
 ./tweed_train prep-sessions-judged ../../corpus/handoff-judged.jsonl data/judged
 mkdir -p data/punch
 ./tweed_train prep-punchlines ../../corpus/punchline-pairs.jsonl data/punch
+mkdir -p data/punch-action
+./tweed_train prep-punchlines-action ../../corpus/punchline-pairs.jsonl data/punch-action
 if [ -f ../../../models/session-gru.bin ] && [ -f ../../../models/session-vocab.txt ]; then
   ./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives.jsonl 300 0.8 3
 fi

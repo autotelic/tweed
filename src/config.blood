@@ -23,6 +23,7 @@ pub struct TweedConfig {
     sessionVocab: str = "models/session-vocab.txt",
     punchlineModel: str = "models/punchline-gru.bin",
     punchlineVocab: str = "models/punchline-vocab.txt",
+    punchlineBank: str = "models/punchline-bank.tsv",
     rankerThreshold: f32 = 0.0001f32,
 }
 

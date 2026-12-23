@@ -663,7 +663,7 @@ pub fn gru_generate_controlled(
     gru_step(cfg, params, SEP_ID, mut hstate, mut z, mut r, mut n, mut logits, mut probs)
     let post: Vec<u16> = Vec.with_capacity(max_post)
     for _ in 0..max_post {
-        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, mut probs, mut rng)
+        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, WORD_START, mut probs, mut rng)
         let tok: u16 = next.to_u16()
         if tok == EOL_ID {
             break
@@ -755,6 +755,7 @@ pub fn gru_generate_tokens(
     max_new: u64,
     temp: f32,
     top_k: u64,
+    mask_below: u64,
     mut rng: std.rand.Rng,
 ) -> Vec<u16> {
     let h: u64 = cfg.hidden
@@ -770,7 +771,7 @@ pub fn gru_generate_tokens(
     }
     let out: Vec<u16> = Vec.with_capacity(max_new)
     for _ in 0..max_new {
-        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, mut probs, mut rng)
+        let next: u64 = sample_token(cfg.vocab, logits, temp, top_k, mask_below, mut probs, mut rng)
         let tok: u16 = next.to_u16()
         if tok == 10u16 && out.len() > 0u64 {
             break
@@ -794,7 +795,7 @@ pub fn gru_generate(
     for i in 0..pb.len() {
         prompt_tokens.push(pb[i].to_u16())
     }
-    let tokens: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, 0u64, mut rng)
+    let tokens: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, 0u64, 0u64, mut rng)
     let out: Vec<u8> = Vec.with_capacity(tokens.len())
     for i in 0..tokens.len() {
         out.push(tokens[i].to_u8())

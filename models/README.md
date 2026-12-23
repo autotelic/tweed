@@ -7,6 +7,7 @@ Built by `research/train/blood`:
 | `ranker.bin` | 320 KB | control head (6 valid control masks) + fun/faithfulness ranker |
 | `session-gru.bin` | 709 KB | session-state-conditioned word GRU (controls + post) |
 | `session-vocab.txt` | 14 KB | 2048-token vocab for the session GRU |
+| `punchline-bank.tsv` | 776 KB | train-split teacher punchlines: label, source state+beat, punchline |
 
 `ranker.bin` is trained on `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled
 rows) with mismatch negatives, AI-slop templates, and 400 hard negatives sampled from

@@ -65,10 +65,7 @@ fn to_item_with_controls(session: Session, text: str, controls: Option<Vec<str>>
 }
 
 fn material_session(session: Session) -> bool {
-    if session.lastText.len() >= 20u64 {
-        return true
-    }
-    session.handoff is .Some(kind) && kind != .Progress
+    session.lastText.len() >= 12u64 && session.handoff is .Some(kind) && kind != .Progress
 }
 
 pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Process, std.sys.Clock } {
@@ -80,13 +77,13 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             with_material.push(collected.sessions[i].clone())
         }
     }
-    let sessions: Vec<Session> = if with_material.len() > 0u64 { with_material } else { collected.sessions }
+    let sessions: Vec<Session> = with_material
     let warnings: Vec<str> = Vec.with_capacity(collected.warnings.len() + 3u64)
     for i in 0..collected.warnings.len() {
         warnings.push(collected.warnings[i].clone())
     }
     if sessions.len() == 0u64 {
-        warnings.push("nothing to tweet yet")
+        warnings.push("nothing needs action yet")
         return Feed {
             version: 1u64,
             generatedAt: started,
@@ -98,9 +95,9 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     }
     let ranker_opt: Option<RankModel> = load_ranker(cfg.rankerModel)
     let gru_opt: Option<GruModel> = load_gru_model(cfg.sessionModel)
-    let vocab: Vec<str> = if gru_opt is .Some(_) { load_vocab(cfg.sessionVocab) } else { Vec.with_capacity(0u64) }
     let punch_opt: Option<GruModel> = load_gru_model(cfg.punchlineModel)
     let pvocab: Vec<str> = if punch_opt is .Some(_) { load_vocab(cfg.punchlineVocab) } else { Vec.with_capacity(0u64) }
+    let bank: Vec<(str, str, str)> = load_punchline_bank(cfg.punchlineBank)
     if ranker_opt is .None {
         warnings.push("ranker model unavailable; deterministic writer only")
     }
@@ -109,17 +106,42 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     }
     let items: Vec<FeedItem> = Vec.with_capacity(sessions.len())
     let used_tags: Vec<str> = Vec.with_capacity(16u64)
+    let used_punches: Vec<str> = Vec.with_capacity(16u64)
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
         let project: str = basename_of(session.directory)
         let state: str = "${project} ${session.title} nothing ${clamp(session.lastText, 600u64)}"
         let result: HandoffResult = write_handoff(session)
         let fallback: str = fallback_text(session)
-        let cands: Vec<str> = Vec.with_capacity(8u64)
+        let cands: Vec<str> = Vec.with_capacity(12u64)
+        let bank_post: str = ""
+        let bank_punch: str = ""
         if !result.dropped && result.post.len() >= 20u64 {
             cands.push(result.post.clone())
         }
         if !result.dropped && result.beat.len() >= 12u64 {
+            match ranker_opt {
+                .Some(ranker) => {
+                    let label: str = HandoffKind.key(result.kind)
+                    let bank_ok: bool = label == "finished" || label == "progress"
+                    let bank_opt: Option<(str, f32, str)> = if bank_ok {
+                        best_bank_candidate(ranker, bank, label, state, result.beat.clone(), used_punches)
+                    } else {
+                        .None
+                    }
+                    match bank_opt {
+                        .Some(triple) => {
+                            if !cands.contains(triple.0.clone()) {
+                                cands.push(triple.0.clone())
+                                bank_post = triple.0
+                                bank_punch = triple.2
+                            }
+                        },
+                        .None => (),
+                    }
+                },
+                .None => (),
+            }
             let tags: [str; 5] = sardonic_tags(result.kind)
             for tag in tags {
                 if used_tags.contains(tag.clone()) {
@@ -171,25 +193,16 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                     }
                 }
             },
-            (.Some(ranker), .None, .Some(gru)) => {
+            (.Some(ranker), .None, .Some(_gru)) => {
+                // The session GRU is still gated offline: it scores below the
+                // ranker gate on held-out action sessions. Keep the grounded
+                // deterministic/retrieval candidates until it beats the gate.
                 let best_score: f32 = score_or_default(ranker, state, best.clone())
                 for ci in 1..cands.len() {
                     let sc: f32 = rank_score(ranker, state, cands[ci])
                     if sc > best_score {
                         best_score = sc
                         best = cands[ci].clone()
-                    }
-                }
-                let seed: u64 = session.updatedAt % 100000u64 + i
-                let generated: Vec<str> = generate_session_posts(gru, vocab, state, 4u64, 50u64, 0.75f32, 40u64, seed)
-                for g in generated {
-                    if g.len() < 12u64 {
-                        continue
-                    }
-                    let sc: f32 = rank_score(ranker, state, g.clone())
-                    if sc >= cfg.rankerThreshold && sc > best_score {
-                        best_score = sc
-                        best = g.clone()
                     }
                 }
             },
@@ -213,11 +226,14 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                 }
             }
         }
+        if bank_punch.len() > 0u64 && best == bank_post {
+            used_punches.push(bank_punch)
+        }
         items.push(to_item_with_controls(session, best, controls_opt))
     }
     let model_name: str = match (ranker_opt, punch_opt, gru_opt) {
-        (.Some(_), .Some(_), _) => "voicepack+ranker+punchline-gru",
-        (.Some(_), .None, .Some(_)) => "voicepack+ranker+session-gru",
+        (.Some(_), .Some(_), _) => "voicepack+ranker+bank+punchline-gru",
+        (.Some(_), .None, .Some(_)) => "voicepack+ranker+bank",
         (.Some(_), .None, .None) => "voicepack+ranker",
         _ => "voicepack:4.6kb",
     }
