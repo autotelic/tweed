@@ -26,11 +26,13 @@ scored by the distilled ranker, which also chooses the session's active `control
 (`reply`, `continue`, `approve`, `open`, `hold`, `fork`). The bridge expands the grounded
 beat with a library of sardonic tags keyed by handoff kind, a retrieval bank of
 teacher punchlines from `models/punchline-bank.tsv` (content-overlap filtered, digit-safe),
-and generated punchlines from the tiny 342 KB label-conditioned n-gram model
-(`models/ngram.bin`). Generated punchlines must pass the dedicated punch-only ranker gate
-(`models/punch-ranker.bin`) before joining the candidate set; the final ranker chooses
-the winning phrasing across model-generated, retrieval, and curated candidates, and
-repeated tags are avoided across the feed. Only action-requiring sessions are surfaced; progress-only
+and generated punchlines from the tiny 746 KB label-conditioned n-gram model
+(`models/ngram.bin`, trained on expanded action-conditioned teacher/candidate data).
+Generated punchlines are digit-safe, unsafe/truncated-filtered and grounded against the
+session before passing the dedicated punch-only ranker gate (`models/punch-ranker.bin`,
+held-out AUC 0.826); the best passing generated candidate becomes the primary writer for
+the card. When no generated candidate clears the gate the bridge falls back to retrieval,
+curated tags, or the grounded beat; repeated tags are avoided across the feed. Only action-requiring sessions are surfaced; progress-only
 sessions are dropped. Model candidates that fail the
 ranker threshold are gated out; the deterministic grounded post remains the fallback.
 Nothing is posted to Twitter.
@@ -99,7 +101,7 @@ The card clones a real tweet and strips media/quote shells, so there are no blan
 | `src/` | Native Blood bridge: config, collectors, handoff writer, actions, HTTP server, CLI |
 | `extension/blood/` | Blood WASM core for the extension card contract (slots, tooltips, time, avatars) |
 | `research/train/blood/` | Blood GRU/MLP tweet-model trainer, tokenizer, teacher-distilled ranker |
-| `models/` | Tiny shipped artifacts: `ranker.bin`, `session-gru.bin`, `session-vocab.txt` |
+| `models/` | Tiny shipped artifacts: `ranker.bin`, `session-gru.bin`, `session-vocab.txt`, `ngram.bin`, `punch-vocab.txt`, `punch-ranker.bin` |
 
 **Chrome boundary.** Chrome requires a JavaScript extension entrypoint and DOM APIs are JS, so
 `extension/content.js`, `background.js`, `popup.js`, and `offscreen.js` remain a thin host shim

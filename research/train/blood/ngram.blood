@@ -6,9 +6,14 @@ namespace tweed_train
 
 @derive(std.Json)
 struct NgRow {
-    label: str,
-    split: str,
-    punchline: str,
+    label: str = "",
+    split: str = "",
+    punchline: str = "",
+    project: str = "",
+    task: str = "",
+    ask: str = "",
+    context: str = "",
+    beat: str = "",
 }
 
 const NG_EOS: u16 = 1u16
@@ -41,6 +46,7 @@ fn ng_quad_key(label: u64, p3: u64, p2: u64, p1: u64) -> u64 {
     (1u64 << 60u64) | (label << 33u64) | (p3 << 22u64) | (p2 << 11u64) | p1
 }
 
+
 struct NgCount {
     key: u64,
     next: u16,
@@ -64,7 +70,6 @@ pub fn ng_train(pairs_path: str, vocab_path: str, out_path: str) needs { std.sys
             std.json.Bad { .. } => continue,
         }
         if row.split == "eval" { continue }
-        let li: u64 = ng_label_idx(row.label)
         let toks: Vec<str> = tokenize_line(row.punchline)
         let seq: Vec<u16> = Vec.with_capacity(toks.len() + 2u64)
         seq.push(NG_EOS)
@@ -75,6 +80,7 @@ pub fn ng_train(pairs_path: str, vocab_path: str, out_path: str) needs { std.sys
             }
         }
         seq.push(NG_EOS)
+        let li: u64 = ng_label_idx(row.label)
         for i in 1..seq.len() {
             let next: u16 = seq[i]
             let prev1: u64 = if i >= 1u64 { seq[i - 1u64].to_u64() } else { NG_EOS.to_u64() }
@@ -133,8 +139,14 @@ pub fn ng_train(pairs_path: str, vocab_path: str, out_path: str) needs { std.sys
             }
         }
         let packed: u64 = 0u64
+        let max_count: u64 = if counts[0] > 0u64 { counts[0] } else { 1u64 }
         for s in 0..4u64 {
-            packed = packed | (nexts[s].to_u64() << (s * 16u64))
+            if nexts[s] != 0u16 && counts[s] > 0u64 {
+                packed = packed | (nexts[s].to_u64() << (s * 11u64))
+                let w_raw: u64 = (counts[s] * 31u64 + max_count - 1u64) / max_count
+                let w: u64 = if w_raw < 1u64 { 1u64 } else if w_raw > 31u64 { 31u64 } else { w_raw }
+                packed = packed | (w << (44u64 + s * 5u64))
+            }
         }
         rec_keys.push(key)
         rec_packs.push(packed)
@@ -174,10 +186,10 @@ fn ng_pick_next(ng: std.Map<u64, u64>, label: u64, c: u64, a: u64, b: u64, mut r
         if ng.lookup(k) is .Some(packed) {
             if packed != 0u64 {
                 let choices: [u16; 4] = [
-                    (packed & 0xffffu64).to_u16(),
-                    ((packed >> 16u64) & 0xffffu64).to_u16(),
-                    ((packed >> 32u64) & 0xffffu64).to_u16(),
-                    ((packed >> 48u64) & 0xffffu64).to_u16(),
+                    (packed & 0x7ffu64).to_u16(),
+                    ((packed >> 11u64) & 0x7ffu64).to_u16(),
+                    ((packed >> 22u64) & 0x7ffu64).to_u16(),
+                    ((packed >> 33u64) & 0x7ffu64).to_u16(),
                 ]
                 let count: u64 = if choices[3] != 0u16 { 4u64 } else if choices[2] != 0u16 { 3u64 } else if choices[1] != 0u16 { 2u64 } else { 1u64 }
                 let slot: u64 = rng.below(count)
@@ -288,7 +300,7 @@ pub fn eval_ngram(
     for line in raw.lines() {
         if line.trim().len() == 0u64 { continue }
         let row: EvalPunchRow = try { std.json.decode<EvalPunchRow>(line)? } catch { std.json.Bad { .. } => continue }
-        if row.split != "eval" || row.label == "progress" || !row.session.starts_with("oc:") {
+        if row.split != "eval" || row.label == "progress" {
             continue
         }
         rows += 1u64

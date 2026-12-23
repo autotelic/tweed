@@ -664,6 +664,24 @@ const BAD_TAIL_WORDS: [str; 58] = [
     "very", "more", "still",
 ]
 
+fn is_determiner_word(tok: str) -> bool {
+    match tok {
+        "a" => true,
+        "an" => true,
+        "the" => true,
+        "my" => true,
+        "your" => true,
+        "our" => true,
+        "this" => true,
+        "that" => true,
+        "these" => true,
+        "those" => true,
+        "some" => true,
+        "any" => true,
+        _ => false,
+    }
+}
+
 fn punch_is_safe(punch: str, haystack: str) -> bool {
     if punch.len() < 8u64 || punch.len() > 190u64 {
         return false
@@ -671,22 +689,40 @@ fn punch_is_safe(punch: str, haystack: str) -> bool {
     if punch.contains("`") || punch.contains("http") || punch.contains("://") || punch.contains("|") || punch.contains("<") || punch.contains(">") || punch.contains("\n") || punch.contains(",,") || punch.contains(",.") || punch.contains("..") {
         return false
     }
-    let toks: Vec<str> = tokenize_model(m_lower(punch))
+    if punch.contains(" the for ") || punch.contains(" a for ") || punch.contains(" is to ") || punch.contains(" to too") || punch.contains(" for a that ") || punch.contains(" as a personal") || punch.contains(" me the ") || punch.contains(" the the ") || punch.contains(" a the ") || punch.contains(" to the the ") {
+        return false
+    }
+    let low_punch: str = m_lower(punch)
+    if low_punch.starts_with("me the ") || low_punch.starts_with("the for ") || low_punch.starts_with("a for ") {
+        return false
+    }
+    let low_hay: str = m_lower(haystack)
+    let toks: Vec<str> = tokenize_model(low_punch)
+    let hay_toks: Vec<str> = tokenize_model(low_hay)
     let last: str = ""
+    let prev_alpha: str = ""
+    let alpha_count: u64 = 0u64
     for i in 0..toks.len() {
         let t: str = toks[i]
         let b0: u8 = if t.len() > 0u64 { t.byte(0u64) } else { 0u8 }
         if (b0 >= 97u8 && b0 <= 122u8) || (b0 >= 48u8 && b0 <= 57u8) {
+            prev_alpha = last.clone()
             last = t.clone()
+            alpha_count += 1u64
         }
     }
-    if last.len() == 0u64 {
+    if last.len() == 0u64 || alpha_count < 4u64 {
         return false
     }
     for bad in BAD_TAIL_WORDS {
         if last == bad {
             return false
         }
+    }
+    // Reject determiner + unsupported word endings like "a personal." or
+    // "the has no."; the noun either came from nowhere or the clause was cut.
+    if prev_alpha.len() > 0u64 && is_determiner_word(prev_alpha.clone()) && !str_in_list(hay_toks.clone(), last.clone()) {
+        return false
     }
     digits_supported(punch, haystack)
 }
@@ -858,16 +894,17 @@ pub fn load_ngram(path: str) -> std.Map<u64, u64> needs { std.sys.Host } {
     out
 }
 
+
 fn ng_pick_next(ng: std.Map<u64, u64>, label: u64, c: u64, a: u64, b: u64, mut rng: std.rand.Rng) -> Option<u16> {
     let keys: [u64; 4] = [ng_quad_key(label, c, a, b), ng_tri_key(label, a, b), ng_bi_key(label, b), ng_uni_key(label)]
     for k in keys {
         if ng.lookup(k) is .Some(packed) {
             if packed != 0u64 {
                 let choices: [u16; 4] = [
-                    (packed & 0xffffu64).to_u16(),
-                    ((packed >> 16u64) & 0xffffu64).to_u16(),
-                    ((packed >> 32u64) & 0xffffu64).to_u16(),
-                    ((packed >> 48u64) & 0xffffu64).to_u16(),
+                    (packed & 0x7ffu64).to_u16(),
+                    ((packed >> 11u64) & 0x7ffu64).to_u16(),
+                    ((packed >> 22u64) & 0x7ffu64).to_u16(),
+                    ((packed >> 33u64) & 0x7ffu64).to_u16(),
                 ]
                 let count: u64 = if choices[3] != 0u16 { 4u64 } else if choices[2] != 0u16 { 3u64 } else if choices[1] != 0u16 { 2u64 } else { 1u64 }
                 let slot: u64 = rng.below(count)
@@ -929,6 +966,33 @@ pub fn ng_generate(
     }
     let trimmed: Vec<u16> = out_ids.slice(0u64, final_cut)
     decode_model_tokens(trimmed, vocab)
+}
+
+
+// A generated punchline may reuse session words (specific facts) or common
+// vocabulary from the model's top frequency band, but not uncorroborated rare
+// nouns lifted from unrelated teacher sessions.
+fn punch_is_grounded(punch: str, haystack: str, generic: std.Set<str>) -> bool {
+    let hay: Vec<str> = overlap_tokens(haystack)
+    let tokens: Vec<str> = overlap_tokens(punch)
+    let unknown: u64 = 0u64
+    for i in 0..tokens.len() {
+        let tok: str = tokens[i]
+        if str_in_list(hay, tok.clone()) {
+            continue
+        }
+        if generic.contains(tok.clone()) {
+            continue
+        }
+        if tok.len() >= 9u64 {
+            return false
+        }
+        unknown += 1u64
+        if unknown > 1u64 {
+            return false
+        }
+    }
+    true
 }
 
 pub struct PunchRankModel {

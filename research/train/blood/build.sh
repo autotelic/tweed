@@ -18,14 +18,17 @@ mkdir -p data/judged
 ./tweed_train prep-sessions-judged ../../corpus/handoff-judged.jsonl data/judged
 mkdir -p data/punch
 ./tweed_train prep-punchlines ../../corpus/punchline-pairs.jsonl data/punch
+mkdir -p data/comb
+./tweed_train prep-punchlines ../../corpus/punch-combined-train.jsonl data/comb
 mkdir -p data/punch-action
 ./tweed_train prep-punchlines-action ../../corpus/punchline-pairs.jsonl data/punch-action
 mkdir -p data/post
 ./tweed_train prep-post-pairs ../../corpus/post-pairs.jsonl data/post
 ./tweed_train prep-pretrain data/punch/punch-vocab.txt ../../corpus/teacher-posts-all.txt data/punch/punch-pretrain-all.u16
-./tweed_train train-ngram ../../corpus/punchline-pairs.jsonl data/punch/punch-vocab.txt data/ngram.bin
+./tweed_train train-ngram ../../corpus/punch-combined-train.jsonl data/comb/punch-vocab.txt data/comb/ngram.bin
 if [ -f ../../../models/session-gru.bin ] && [ -f ../../../models/session-vocab.txt ]; then
   ./tweed_train gen-negatives ../../../models/session-gru.bin ../../../models/session-vocab.txt ../../corpus/handoff-judged.jsonl data/gen-negatives.jsonl 300 0.8 3
 fi
 ./tweed_train train-ranker ../../corpus/handoff-judged.jsonl data/ranker.bin 30 7 data/gen-negatives.jsonl
-./tweed_train train-punch-ranker ../../corpus/punchline-pairs.jsonl data/punch-ranker.bin 25 7
+cat ../../corpus/punch-combined-train.jsonl ../../corpus/punch-combined-eval.jsonl > data/comb/all.jsonl
+./tweed_train train-punch-ranker data/comb/all.jsonl data/comb/punch-ranker.bin 25 7

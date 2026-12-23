@@ -183,7 +183,7 @@ fn collect_opencode(cfg: TweedConfig, now: u64) -> Vec<Session> needs { std.sys.
             id: row.id.clone(),
             title: title.trim().clone(),
             directory,
-            state: if now - (row.time_updated ?? 0u64) < 120000u64 { "working" } else { "idle" },
+            state: if (row.time_updated ?? 0u64) <= now && now - (row.time_updated ?? 0u64) < 120000u64 { "working" } else { "idle" },
             model: model_label(row.model),
             updatedAt: row.time_updated ?? 0u64,
             lastText: text.clone(),
