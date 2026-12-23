@@ -116,6 +116,17 @@ Held-out combined eval (`punch-combined-eval.jsonl`, 719 action rows):
 - model artifact: 130 KB, 8,339 contexts (vs 746 KB / 47,718 contexts for the
   unfiltered combined model, which only won 2/10 live cards)
 
+**Context-conditioned selection**: a compact `models/context-bank.tsv` (4,025
+train-only teacher/action lines from combined train + punchline train, filtered of
+digits/code/curly quotes) is scored against session title/beat/state tokens using
+morphological matching, live-token rarity weighting, same-label bonus and a groundedness
+filter (specific session-token match; unknown <=3; no code tokens; number words must
+appear in session). Best context candidate (threshold 2.0) overrides ngram; ngram
+remains fallback. Manual rubric on the 10 live cards after selection: context fit ~4.4/5
+(5 cards 5/5), humor ~3.6/5, grounded ~4.4/5; all 10 live cards context-matched, including
+the previously weak refactor, rollover/inventory, external sharing, columns and
+enterprise-readiness sessions.
+
 The bridge loads `models/ngram.bin` + `models/punch-vocab.txt`. Per action session
 it samples 64 candidates, filters unsafe/duplicate/truncated punchlines, checks
 digit support and a groundedness heuristic (at most one unsupported non-generic

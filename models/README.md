@@ -11,6 +11,7 @@ Built by `research/train/blood`:
 | `ngram.bin` | 130 KB | label-conditioned 4-gram/3-gram/2-gram/1-gram punchline generator (expanded safe-generic curriculum) |
 | `punch-ranker.bin` | 32 KB | state+beat -> punchline gate/ranker |
 | `punch-vocab.txt` | 14 KB | 2048-token vocab for ngram / punchline models |
+| `context-bank.tsv` | 270 KB | 4,025 train-only teacher/action punchlines: label, punchline |
 
 `ranker.bin` is trained on `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled
 rows) with mismatch negatives, AI-slop templates, and 400 hard negatives sampled from
@@ -50,11 +51,32 @@ question 4/4), avg score 0.742, avg best **0.914**; main-rank whole-post pass
 4,310/5,752 (74.9%). Live: generated ngram candidates are the primary writer on
 **10/10 action cards**.
 
-Bridge compatibility fixes for the final push: tweet/candidate cap raised from 240 to
-X's 280-character limit (long-beat blocked sessions fit a punchline), generic vocab
-allowance aligned to the top-1,500 safe curriculum, and the dangling-tail guard narrowed
-to true incomplete determiners/prepositions/conjunctions so complete lines like
-`...addressed to me.` are not rejected.
+**Context-conditioned selector** (`models/context-bank.tsv`, 4,025 train-only lines
+from `punch-combined-train.jsonl` + `punchline-pairs.jsonl`, digit/code/curly-quote
+filtered). The bridge scores every bank line against the live session's title, handoff
+beat, and state tokens with:
+- light morphological matching (`files/file`, `column/columns`, `refactor/refactoring`,
+  `deliveries/delivery`) without unrelated prefix matches (`code` vs `codebase`);
+- live-token rarity weighting (common tokens id < 240 ignored; OOV fallback to punch
+  token rarity; capped rarity), same-label 1.15× bonus, and title/beat/state weights;
+- digit support, number-word support, dangling-tail guard, code/underscore rejection,
+  and a groundedness rule (specific session-token match required, at most 3 unknown
+  non-generic tokens, no code tokens);
+- threshold 2.0; best context candidate overrides ngram, with ngram candidates as
+  fallback and feed-wide duplicate suppression.
+
+Measured live after this change: **10/10 action cards** use context-matched punchlines,
+including refactor → `I kept refactoring after you narrowed the scope...`, external
+sharing → `I approved external sharing and closed the tab like a door.`, projects list
+columns → `every relationship got a before and after, and no column for during.`,
+enterprise readiness → `readiness signed off; the enterprise remains a work in progress.`,
+inventory/rollover → `I'm negotiating with the names, and inventory has joined the talks.`
+Manual rubric over the 10 live cards: context fit ~4.4/5 (5 cards 5/5), humor ~3.6/5,
+grounded ~4.4/5; 0 off-topic install/screenshot/tenant lines remain.
+
+Bridge compatibility fixes retained: tweet/candidate cap 280 chars (X limit), generic
+vocab aligned to top-1,500 safe curriculum, and dangling-tail guard narrowed to true
+incomplete determiners/prepositions/conjunctions (plus number-word checks).
 
 `session-gru.bin` is the 8,000-step session-conditioned GRU (hidden 80, emb 20, seq 48,
 EMA 0.997) trained on the 1,155 train / 219 eval judged session pairs (`prep-sessions-judged`).

@@ -101,6 +101,11 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let ng: std.Map<u64, u64> = load_ngram(cfg.ngramModel)
     let ng_vocab: Vec<str> = if ng.len() > 0u64 { load_vocab(cfg.ngramVocab) } else { Vec.with_capacity(0u64) }
     let pr_opt: Option<PunchRankModel> = load_punch_ranker(cfg.punchRankerModel)
+    let cbank: Vec<(str, str)> = load_context_bank(cfg.contextBank)
+    let vocab_ids: std.Map<str, u16> = std.Map.new()
+    for vi in 32u64..ng_vocab.len() {
+        vocab_ids.insert(ng_vocab[vi].clone(), vi.to_u16())
+    }
     let generic: std.Set<str> = std.Set.new()
     let glimit: u64 = if ng_vocab.len() > 1500u64 { 1500u64 } else { ng_vocab.len() }
     if glimit > 32u64 {
@@ -118,6 +123,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let used_tags: Vec<str> = Vec.with_capacity(16u64)
     let used_punches: Vec<str> = Vec.with_capacity(16u64)
     let used_ngram: Vec<str> = Vec.with_capacity(16u64)
+    let used_bank: Vec<str> = Vec.with_capacity(16u64)
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
         let project: str = basename_of(session.directory)
@@ -130,6 +136,9 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         let ngram_post: str = ""
         let ngram_punch: str = ""
         let ngram_score: f32 = -1.0f32
+        let ctx_post: str = ""
+        let ctx_punch: str = ""
+        let ctx_score: f32 = -1.0f32
         if !result.dropped && result.post.len() >= 20u64 {
             cands.push(result.post.clone())
         }
@@ -187,6 +196,41 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                         }
                     },
                     .None => (),
+                }
+            }
+            if cbank.len() > 0u64 && !result.dropped && result.beat.len() >= 12u64 {
+                let haystack: str = "${state} ${result.beat}"
+                let title_tokens: Vec<str> = overlap_tokens("${project} ${session.title}")
+                let beat_tokens: Vec<str> = overlap_tokens(result.beat)
+                let state_tokens: Vec<str> = overlap_tokens(state)
+                let label: str = HandoffKind.key(result.kind)
+                for bi in 0..cbank.len() {
+                    let entry: (str, str) = cbank[bi]
+                    let punch: str = entry.1
+                    if used_bank.contains(punch.clone()) || used_ngram.contains(punch.clone()) {
+                        continue
+                    }
+                    let sc: f32 = context_bank_score(punch, title_tokens, beat_tokens, state_tokens, vocab_ids)
+                    if sc < 2.0f32 || sc <= ctx_score {
+                        continue
+                    }
+                    let label_bonus: f32 = if entry.0 == label { 1.15f32 } else { 1.0f32 }
+                    let adj: f32 = sc * label_bonus
+                    if adj <= ctx_score {
+                        continue
+                    }
+                    if punch.len() < 8u64 || !punch_is_safe(punch.clone(), haystack) {
+                        continue
+                    }
+                    if !punch_bank_grounded(punch.clone(), haystack, generic, vocab_ids) {
+                        continue
+                    }
+                    let post: str = "${result.beat} ${punch}"
+                    if post.len() <= 280u64 {
+                        ctx_score = adj
+                        ctx_post = post
+                        ctx_punch = punch.clone()
+                    }
                 }
             }
             let tags: [str; 5] = sardonic_tags(result.kind)
@@ -280,6 +324,12 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             best = ngram_post.clone()
             if ngram_punch.len() > 0u64 {
                 used_ngram.push(ngram_punch)
+            }
+        }
+        if ctx_post.len() > 0u64 {
+            best = ctx_post.clone()
+            if ctx_punch.len() > 0u64 {
+                used_bank.push(ctx_punch)
             }
         }
         items.push(to_item_with_controls(session, best, controls_opt))

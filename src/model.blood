@@ -694,17 +694,17 @@ fn punch_is_safe(punch: str, haystack: str) -> bool {
     if low_punch.starts_with("me the ") || low_punch.starts_with("the for ") || low_punch.starts_with("a for ") {
         return false
     }
-    let low_hay: str = m_lower(haystack)
     let toks: Vec<str> = tokenize_model(low_punch)
-    let hay_toks: Vec<str> = tokenize_model(low_hay)
+    let hay_toks: Vec<str> = tokenize_model(m_lower(haystack))
     let last: str = ""
-    let prev_alpha: str = ""
     let alpha_count: u64 = 0u64
     for i in 0..toks.len() {
         let t: str = toks[i]
         let b0: u8 = if t.len() > 0u64 { t.byte(0u64) } else { 0u8 }
         if (b0 >= 97u8 && b0 <= 122u8) || (b0 >= 48u8 && b0 <= 57u8) {
-            prev_alpha = last.clone()
+            if is_number_word(t.clone()) && !str_in_list(hay_toks, t.clone()) {
+                return false
+            }
             last = t.clone()
             alpha_count += 1u64
         }
@@ -717,22 +717,29 @@ fn punch_is_safe(punch: str, haystack: str) -> bool {
             return false
         }
     }
-    // Reject determiner + unsupported word endings like "a personal." or
-    // "the has no."; the noun either came from nowhere or the clause was cut.
-    if prev_alpha.len() > 0u64 && is_determiner_word(prev_alpha.clone()) && !str_in_list(hay_toks.clone(), last.clone()) {
-        return false
-    }
     digits_supported(punch, haystack)
 }
 
-const OVERLAP_STOPS: [str; 54] = [
+const OVERLAP_STOPS: [str; 55] = [
     "about", "after", "again", "already", "also", "because", "been", "before", "being",
     "between", "could", "does", "doing", "from", "have", "having", "here", "into", "just",
     "like", "more", "most", "much", "must", "only", "other", "over", "same", "should",
-    "some", "still", "such", "than", "that", "their", "them", "then", "there", "these",
-    "they", "thing", "this", "those", "through", "very", "what", "when", "where", "which",
-    "while", "will", "with", "would", "your",
+    "some", "stand", "still", "such", "than", "that", "their", "them", "then", "there",
+    "these", "they", "thing", "this", "those", "through", "very", "what", "when", "where",
+    "which", "while", "will", "with", "would", "your",
 ]
+
+const NUMBER_WORDS: [str; 16] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "twenty", "thirty", "forty", "hundred",
+]
+
+fn is_number_word(tok: str) -> bool {
+    for w in NUMBER_WORDS {
+        if tok == w { return true }
+    }
+    false
+}
 
 fn is_overlap_stop(tok: str) -> bool {
     for w in OVERLAP_STOPS {
@@ -966,6 +973,163 @@ pub fn ng_generate(
     decode_model_tokens(trimmed, vocab)
 }
 
+
+pub fn load_context_bank(path: str) -> Vec<(str, str)> needs { std.sys.Host } {
+    let raw: str = std.sys.Fs.read_text(path) ?? ""
+    let out: Vec<(str, str)> = Vec.with_capacity(4096u64)
+    for line in raw.lines() {
+        let t1: u64 = line.find("\t") ?? line.len()
+        if t1 >= line.len() { continue }
+        let label: str = line[0u64..t1].trim().clone()
+        let punch: str = line[t1 + 1u64..line.len()].trim().clone()
+        if label.len() > 0u64 && punch.len() >= 8u64 {
+            out.push((label, punch))
+        }
+    }
+    out
+}
+
+// Light morphological token matching for context overlap (files/file,
+// column/columns, refactor/refactoring, deliveries/delivery) without
+// matching unrelated prefix words (code/codebase stays distinct).
+fn tok_matches(a: str, b: str) -> bool {
+    if a == b { return true }
+    let la: u64 = a.len()
+    let lb: u64 = b.len()
+    if la >= 4u64 && lb >= 4u64 {
+        if la > lb && a.starts_with(b) {
+            let suf: str = a[lb..la]
+            if suf == "s" || suf == "es" || suf == "d" || suf == "ed" || suf == "ing" || suf == "er" || suf == "ers" || suf == "ion" || suf == "ions" || suf == "ly" {
+                return true
+            }
+        }
+        if lb > la && b.starts_with(a) {
+            let suf: str = b[la..lb]
+            if suf == "s" || suf == "es" || suf == "d" || suf == "ed" || suf == "ing" || suf == "er" || suf == "ers" || suf == "ion" || suf == "ions" || suf == "ly" {
+                return true
+            }
+        }
+        if la >= 5u64 && a.ends_with("ies") {
+            let y: str = "${a[0u64..la - 3u64]}y"
+            if y == b { return true }
+        }
+        if lb >= 5u64 && b.ends_with("ies") {
+            let y: str = "${b[0u64..lb - 3u64]}y"
+            if y == a { return true }
+        }
+    }
+    false
+}
+
+fn token_matches_list(toks: [str], needle: str) -> bool {
+    for i in 0..toks.len() {
+        if tok_matches(toks[i], needle) {
+            return true
+        }
+    }
+    false
+}
+
+fn matched_context_weight(toks: [str], needle: str, vocab_ids: std.Map<str, u16>) -> f32 {
+    let punch_id: u64 = match vocab_ids.lookup_str(needle.clone()) {
+        .Some(id) => id.to_u64(),
+        .None => 0u64,
+    }
+    let best: f32 = 0.0f32
+    for i in 0..toks.len() {
+        if tok_matches(toks[i], needle) {
+            let live_lookup: Option<u16> = vocab_ids.lookup_str(toks[i].clone())
+            let idv: f32 = match live_lookup {
+                .Some(id) => {
+                    let x: u64 = id.to_u64()
+                    if x < 240u64 {
+                        continue
+                    } else if x > 800u64 {
+                        800.0f32
+                    } else {
+                        x.to_f32()
+                    }
+                },
+                .None => {
+                    if punch_id >= 240u64 {
+                        if punch_id > 800u64 { 800.0f32 } else { punch_id.to_f32() }
+                    } else {
+                        800.0f32
+                    }
+                },
+            }
+            let w: f32 = 1.0f32 + idv / 200.0f32
+            if w > best { best = w }
+        }
+    }
+    best
+}
+
+fn context_bank_score(
+    punch: str,
+    title_tokens: [str],
+    beat_tokens: [str],
+    state_tokens: [str],
+    vocab_ids: std.Map<str, u16>,
+) -> f32 {
+    let toks: Vec<str> = overlap_tokens(punch)
+    let seen: Vec<str> = Vec.with_capacity(16u64)
+    let score: f32 = 0.0f32
+    for i in 0..toks.len() {
+        let tok: str = toks[i]
+        if seen.contains(tok.clone()) { continue }
+        seen.push(tok.clone())
+        let wb: f32 = matched_context_weight(beat_tokens, tok.clone(), vocab_ids)
+        if wb > 0.0f32 {
+            score += wb * 2.0f32
+            continue
+        }
+        let wt: f32 = matched_context_weight(title_tokens, tok.clone(), vocab_ids)
+        if wt > 0.0f32 {
+            score += wt * 2.0f32
+            continue
+        }
+        let ws: f32 = matched_context_weight(state_tokens, tok.clone(), vocab_ids)
+        if ws > 0.0f32 {
+            score += ws * 0.6f32
+        }
+    }
+    score
+}
+
+fn punch_bank_grounded(
+    punch: str,
+    haystack: str,
+    generic: std.Set<str>,
+    vocab_ids: std.Map<str, u16>,
+) -> bool {
+    let hay: Vec<str> = overlap_tokens(haystack)
+    let toks: Vec<str> = overlap_tokens(punch)
+    let unknown: u64 = 0u64
+    let specific: u64 = 0u64
+    for i in 0..toks.len() {
+        let tok: str = toks[i]
+        if token_matches_list(hay, tok.clone()) {
+            let is_specific: bool = match vocab_ids.lookup_str(tok.clone()) {
+                .Some(id) => id.to_u64() >= 120u64,
+                .None => true,
+            }
+            if is_specific { specific += 1u64 }
+            continue
+        }
+        if generic.contains(tok.clone()) {
+            continue
+        }
+        if tok.contains("_") {
+            return false
+        }
+        unknown += 1u64
+        if unknown > 3u64 {
+            return false
+        }
+    }
+    specific >= 1u64
+}
 
 // A generated punchline may reuse session words (specific facts) or common
 // vocabulary from the model's top frequency band, but not uncorroborated rare
