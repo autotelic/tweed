@@ -655,13 +655,11 @@ fn digits_supported(punch: str, haystack: str) -> bool {
     true
 }
 
-const BAD_TAIL_WORDS: [str; 58] = [
-    "a", "an", "the", "to", "of", "and", "or", "but", "is", "are", "was", "were",
-    "it", "this", "that", "with", "for", "in", "on", "at", "as", "by", "i", "you",
-    "we", "they", "me", "my", "your", "us", "our", "has", "have", "had", "be",
-    "been", "from", "into", "about", "not", "no", "so", "if", "then", "than",
-    "when", "while", "which", "what", "who", "does", "do", "did", "can", "just",
-    "very", "more", "still",
+const BAD_TAIL_WORDS: [str; 35] = [
+    "a", "an", "the", "to", "of", "and", "or", "but", "with", "for", "in", "on",
+    "at", "as", "by", "from", "into", "about", "if", "then", "than", "when",
+    "while", "which", "what", "who", "whose", "my", "your", "our", "their",
+    "this", "that", "these", "those",
 ]
 
 fn is_determiner_word(tok: str) -> bool {
@@ -807,7 +805,7 @@ pub fn best_bank_candidate(
             continue
         }
         let post: str = "${beat} ${punch}"
-        if post.len() > 240u64 {
+        if post.len() > 280u64 {
             continue
         }
         let punch_tokens: Vec<str> = overlap_tokens(punch)

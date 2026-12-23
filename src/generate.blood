@@ -52,7 +52,7 @@ fn to_item_with_controls(session: Session, text: str, controls: Option<Vec<str>>
         directory: if session.directory.len() > 0u64 { .Some(session.directory.clone()) } else { .None },
         author,
         timestamp: session.updatedAt,
-        text: clamp(text, 240u64),
+        text: clamp(text, 280u64),
         spark: .None,
         detail: .Some(detail),
         quote: .None,
@@ -102,7 +102,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let ng_vocab: Vec<str> = if ng.len() > 0u64 { load_vocab(cfg.ngramVocab) } else { Vec.with_capacity(0u64) }
     let pr_opt: Option<PunchRankModel> = load_punch_ranker(cfg.punchRankerModel)
     let generic: std.Set<str> = std.Set.new()
-    let glimit: u64 = if ng_vocab.len() > 1250u64 { 1250u64 } else { ng_vocab.len() }
+    let glimit: u64 = if ng_vocab.len() > 1500u64 { 1500u64 } else { ng_vocab.len() }
     if glimit > 32u64 {
         for gi in 32u64..glimit {
             generic.insert(ng_vocab[gi].clone())
@@ -175,7 +175,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                             let pscore: f32 = punch_rank_score(pr, sb, punch)
                             if pscore >= cfg.ngramGate && pscore > ngram_score {
                                 let c: str = "${result.beat} ${punch}"
-                                if c.len() <= 240u64 {
+                                if c.len() <= 280u64 {
                                     ngram_score = pscore
                                     ngram_post = c.clone()
                                     ngram_punch = punch.clone()
@@ -195,7 +195,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                     continue
                 }
                 let c: str = "${result.beat} ${tag}"
-                if c.len() <= 240u64 && !cands.contains(c.clone()) {
+                if c.len() <= 280u64 && !cands.contains(c.clone()) {
                     cands.push(c)
                 }
             }
