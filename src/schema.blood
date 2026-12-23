@@ -65,6 +65,7 @@ pub struct FeedItem {
     status: str,
     metrics: Metrics,
     actions: Vec<str>,
+    controls: Option<Vec<str>> = .None,
 }
 
 @derive(std.Json)

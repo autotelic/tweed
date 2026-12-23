@@ -18,6 +18,10 @@ pub struct TweedConfig {
     piBin: str = "pi",
     sqliteBin: str = "/usr/bin/sqlite3",
     nodeBin: str = "node",
+    rankerModel: str = "models/ranker.bin",
+    sessionModel: str = "models/session-gru.bin",
+    sessionVocab: str = "models/session-vocab.txt",
+    rankerThreshold: f32 = 0.0001f32,
 }
 
 fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {

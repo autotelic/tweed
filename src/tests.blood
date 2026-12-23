@@ -71,7 +71,7 @@ test "feed item has the six X slots and stable id" {
         lastText: "the build is green",
         recent: Vec.with_capacity(0u64),
     }
-    let item: FeedItem = to_item(session, "the build is green")
+    let item: FeedItem = to_item_with_controls(session, "the build is green", .None)
     assert item.actions.len() == 6u64
     assert item.actions[0] == "prompt"
     assert item.actions[3] == "open"

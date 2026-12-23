@@ -12,7 +12,8 @@ pi / opencode sessions
         │  collect (pi-intercom + pi JSONL, opencode SQLite via sqlite3)
         ▼
    Blood bridge (bin/tweed serve on 127.0.0.1:4747)
-        │  extractive handoff writer (src/voice.blood)
+        │  voicepack writer + session GRU candidates
+        │  tiny distilled ranker picks post + control mask (models/)
         ▼
    ~/.tweed/feed.json  ──►  Chrome extension on x.com
         ▲                          │
@@ -20,7 +21,11 @@ pi / opencode sessions
 ```
 
 The feed is a stored artifact. The bridge regenerates it when the file is stale or on
-`POST /api/generate`, and the extension renders the latest feed. Nothing is posted to Twitter.
+`POST /api/generate`, and the extension renders the latest feed. Each generated post is
+scored by the distilled ranker, which also chooses the session's active `controls` mask
+(`reply`, `continue`, `approve`, `open`, `hold`, `fork`). Model candidates that fail the
+ranker threshold are gated out; the deterministic grounded post remains the fallback.
+Nothing is posted to Twitter.
 
 ## Build
 
@@ -85,7 +90,8 @@ The card clones a real tweet and strips media/quote shells, so there are no blan
 | --- | --- |
 | `src/` | Native Blood bridge: config, collectors, handoff writer, actions, HTTP server, CLI |
 | `extension/blood/` | Blood WASM core for the extension card contract (slots, tooltips, time, avatars) |
-| `research/train/blood/` | Blood GRU/MLP tweet-model trainer and corpus tokenizer |
+| `research/train/blood/` | Blood GRU/MLP tweet-model trainer, tokenizer, teacher-distilled ranker |
+| `models/` | Tiny shipped artifacts: `ranker.bin`, `session-gru.bin`, `session-vocab.txt` |
 
 **Chrome boundary.** Chrome requires a JavaScript extension entrypoint and DOM APIs are JS, so
 `extension/content.js`, `background.js`, `popup.js`, and `offscreen.js` remain a thin host shim

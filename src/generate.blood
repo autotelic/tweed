@@ -27,7 +27,7 @@ fn fallback_text(session: Session) -> str {
     }
 }
 
-fn to_item(session: Session, text: str) -> FeedItem {
+fn to_item_with_controls(session: Session, text: str, controls: Option<Vec<str>>) -> FeedItem {
     let author: Author = author_for(session)
     let digest: str = sha256_hex("${session.key}:${text}")
     let id: str = "tw_${digest[0u64..12u64]}"
@@ -60,6 +60,7 @@ fn to_item(session: Session, text: str) -> FeedItem {
         status: session.state.clone(),
         metrics,
         actions: row_actions(),
+        controls: controls.clone(),
     }
 }
 
@@ -80,7 +81,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         }
     }
     let sessions: Vec<Session> = if with_material.len() > 0u64 { with_material } else { collected.sessions }
-    let warnings: Vec<str> = Vec.with_capacity(collected.warnings.len() + 1u64)
+    let warnings: Vec<str> = Vec.with_capacity(collected.warnings.len() + 3u64)
     for i in 0..collected.warnings.len() {
         warnings.push(collected.warnings[i].clone())
     }
@@ -95,29 +96,92 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             warnings: .Some(warnings),
         }
     }
+    let ranker_opt: Option<RankModel> = load_ranker(cfg.rankerModel)
+    let gru_opt: Option<GruModel> = load_gru_model(cfg.sessionModel)
+    let vocab: Vec<str> = if gru_opt is .Some(_) { load_vocab(cfg.sessionVocab) } else { Vec.with_capacity(0u64) }
+    if ranker_opt is .None {
+        warnings.push("ranker model unavailable; deterministic writer only")
+    }
+    if gru_opt is .None {
+        warnings.push("session GRU unavailable; deterministic writer only")
+    }
     let items: Vec<FeedItem> = Vec.with_capacity(sessions.len())
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
+        let project: str = basename_of(session.directory)
+        let state: str = "${project} ${session.title} nothing ${clamp(session.lastText, 600u64)}"
         let result: HandoffResult = write_handoff(session)
         let fallback: str = fallback_text(session)
-        let text: str = if result.dropped || result.post.len() < 20u64 {
-            handoff_line(session, result.beat)
-        } else {
-            result.post
+        let cands: Vec<str> = Vec.with_capacity(8u64)
+        if !result.dropped && result.post.len() >= 20u64 {
+            cands.push(result.post.clone())
         }
-        if text.len() == 0u64 {
-            text = fallback
+        let line: str = handoff_line(session, result.beat)
+        if line.len() >= 20u64 && !cands.contains(line.clone()) {
+            cands.push(line)
         }
-        items.push(to_item(session, text))
+        if fallback.len() >= 20u64 && !cands.contains(fallback.clone()) {
+            cands.push(fallback.clone())
+        }
+        let controls_opt: Option<Vec<str>> = match ranker_opt {
+            .Some(ranker) => .Some(controls_names(predict_controls(ranker, state))),
+            .None => .None,
+        }
+        let best: str = if cands.len() > 0u64 { cands[0].clone() } else { fallback.clone() }
+        match (ranker_opt, gru_opt) {
+            (.Some(ranker), .Some(gru)) => {
+                let best_score: f32 = score_or_default(ranker, state, best.clone())
+                for ci in 1..cands.len() {
+                    let sc: f32 = rank_score(ranker, state, cands[ci])
+                    if sc > best_score {
+                        best_score = sc
+                        best = cands[ci].clone()
+                    }
+                }
+                let seed: u64 = session.updatedAt % 100000u64 + i
+                let generated: Vec<str> = generate_session_posts(gru, vocab, state, 4u64, 50u64, 0.75f32, 40u64, seed)
+                for g in generated {
+                    if g.len() < 12u64 {
+                        continue
+                    }
+                    let sc: f32 = rank_score(ranker, state, g.clone())
+                    if sc >= cfg.rankerThreshold && sc > best_score {
+                        best_score = sc
+                        best = g.clone()
+                    }
+                }
+            },
+            (.Some(ranker), .None) => {
+                let best_score: f32 = score_or_default(ranker, state, best.clone())
+                for ci in 1..cands.len() {
+                    let sc: f32 = rank_score(ranker, state, cands[ci])
+                    if sc > best_score {
+                        best_score = sc
+                        best = cands[ci].clone()
+                    }
+                }
+            },
+            _ => (),
+        }
+        items.push(to_item_with_controls(session, best, controls_opt))
+    }
+    let model_name: str = match (ranker_opt, gru_opt) {
+        (.Some(_), .Some(_)) => "voicepack+ranker+session-gru",
+        (.Some(_), .None) => "voicepack+ranker",
+        _ => "voicepack:4.6kb",
     }
     Feed {
         version: 1u64,
         generatedAt: now_ms(),
-        model: "voicepack:4.6kb",
+        model: model_name,
         itemCount: items.len(),
         items,
         warnings: if warnings.len() > 0u64 { .Some(warnings) } else { .None },
     }
+}
+
+fn score_or_default(ranker: RankModel, state: str, post: str) -> f32 {
+    rank_score(ranker, state, post)
 }
 
 pub fn read_feed(cfg: TweedConfig) -> Option<Feed> needs { std.sys.Host } {

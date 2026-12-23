@@ -677,6 +677,69 @@ fn run_sample_session(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoE
     }
 }
 
+@derive(std.Json)
+struct GenStateRow {
+    split: str,
+    project: str,
+    task: str,
+    ask: str,
+    context: str,
+}
+
+fn run_gen_negatives(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 5u64 {
+        print_line("gen-negatives needs <gru.bin> <vocab> <handoff.jsonl> <out.jsonl> [limit] [temp] [seed]")?
+        return ()
+    }
+    let cfg: GruConfig = gru_config_from_model(args[1])?
+    let params: Vec<f32> = load_gru(args[1])?
+    let vtext: str = std.sys.Fs.read_text(args[2])?
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = vocab_index(vocab)
+    let raw: str = std.sys.Fs.read_text(args[3])?
+    let train_rows: Vec<GenStateRow> = Vec.with_capacity(1200u64)
+    for line in raw.lines() {
+        if line.trim().len() == 0u64 { continue }
+        try {
+            let row: GenStateRow = std.json.decode<GenStateRow>(line)?
+            if row.split != "eval" {
+                train_rows.push(row)
+            }
+        } catch {
+            std.json.Bad { .. } => continue,
+        }
+    }
+    let limit: u64 = if args.len() > 5u64 { parse_u64(args[5], 400u64) } else { 400u64 }
+    let temp: f32 = if args.len() > 6u64 { parse_f32(args[6], 0.75f32) } else { 0.75f32 }
+    let seed: u64 = if args.len() > 7u64 { parse_u64(args[7], 3u64) } else { 3u64 }
+    let stride: u64 = if train_rows.len() > limit { train_rows.len() / limit } else { 1u64 }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(300000u64)
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < train_rows.len() && count < limit {
+        let row: GenStateRow = train_rows[i]
+        let state: str = "${row.project} ${row.task} ${row.ask} ${row.context}"
+        let prompt_tokens: Vec<u16> = Vec.with_capacity(96u64)
+        for tok in tokenize_line(state) {
+            prompt_tokens.push(ids.lookup_str(tok.clone()) ?? 0u16)
+        }
+        prompt_tokens.push(SEP_ID)
+        let gen: (Vec<u16>, Vec<u16>) = gru_generate_controlled(cfg, params, prompt_tokens, 50u64, temp, 40u64, mut rng)
+        let post_bytes: Vec<u8> = decode_tokens(gen.1, vocab)
+        let post: str = std.text.from_utf8_lossy(post_bytes)
+        if post.len() >= 12u64 {
+            let neg: GenNeg = GenNeg { state, post }
+            out.push_str(std.json.encode(neg))
+            out.push_byte(10u8)
+            count += 1u64
+        }
+        i += stride
+    }
+    std.sys.Fs.write(args[4], std.bytes.Bytes.into_vec(move out))?
+    print_line("wrote ${count} generated hard negatives -> ${args[4]}")?
+}
+
 fn run_train_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
     if args.len() < 3u64 {
         print_line("train-ranker needs <handoff.jsonl> <out.bin> [epochs] [seed]")?
@@ -684,7 +747,8 @@ fn run_train_ranker(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoErr
     }
     let epochs: u64 = if args.len() > 3u64 { parse_u64(args[3], 12u64) } else { 12u64 }
     let seed: u64 = if args.len() > 4u64 { parse_u64(args[4], 7u64) } else { 7u64 }
-    let result: (RankModel, RankMetrics) = train_ranker(args[1], CONTROL_DIM, RANK_DIM, epochs, seed)?
+    let gen_neg: str = if args.len() > 5u64 { args[5] } else { "" }
+    let result: (RankModel, RankMetrics) = train_ranker(args[1], CONTROL_DIM, RANK_DIM, epochs, seed, gen_neg)?
     let model: RankModel = result.0
     let m: RankMetrics = result.1
     save_ranker(args[2], model)?
@@ -1011,6 +1075,7 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         "train-ranker" => run_train_ranker(args)?,
         "rank" => run_rank_candidate(args)?,
         "sample-ranked" => run_sample_ranked(args)?,
+        "gen-negatives" => run_gen_negatives(args)?,
         _ => {
             print_line("unknown command: ${cmd}")?
         },
