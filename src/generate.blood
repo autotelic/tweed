@@ -126,6 +126,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let used_ngram: Vec<str> = Vec.with_capacity(16u64)
     let used_bank: Vec<str> = Vec.with_capacity(16u64)
     let used_slot: Vec<str> = Vec.with_capacity(16u64)
+    let used_frames: Vec<str> = Vec.with_capacity(16u64)
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
         let project: str = basename_of(session.directory)
@@ -143,6 +144,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         let ctx_score: f32 = -1.0f32
         let slot_post: str = ""
         let slot_punch: str = ""
+        let slot_frame: str = ""
 
         if !result.dropped && result.post.len() >= 20u64 {
             cands.push(result.post.clone())
@@ -243,11 +245,12 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                     .Some(pr) => {
                         let title_text: str = "${project} ${session.title}"
                         let label: str = HandoffKind.key(result.kind)
-                        match generate_slot_punchline(slot_frames, title_text, result.beat, state, label, vocab_ids, generic, pr, used_slot) {
+                        match generate_slot_punchline(slot_frames, title_text, result.beat, state, label, vocab_ids, generic, pr, used_frames, used_slot) {
                             .Some(pair) => {
                                 let cand: str = "${result.beat} ${pair.0}"
                                 if cand.len() <= 280u64 {
                                     slot_punch = pair.0.clone()
+                                    slot_frame = pair.2.clone()
                                     slot_post = cand
                                 }
                             },
@@ -360,6 +363,9 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             best = slot_post.clone()
             if slot_punch.len() > 0u64 {
                 used_slot.push(slot_punch)
+            }
+            if slot_frame.len() > 0u64 {
+                used_frames.push(slot_frame)
             }
         }
         items.push(to_item_with_controls(session, best, controls_opt))

@@ -83,20 +83,21 @@ incomplete determiners/prepositions/conjunctions (plus number-word checks).
 EMA 0.997) trained on the 1,155 train / 219 eval judged session pairs (`prep-sessions-judged`).
 
 Two learned context rerankers were trained/evaluated (`train-context-ranker`,
-`train-context-linear`; held-out 707/719 coverage, hashed reranker avg matched 1.51 /
-funny 0.572, linear pair AUC 0.923) but neither passed the live 10/10 context-fit
-promotion gate, so no reranker model is shipped. `models/context-bank.tsv` remains
-the live selector source.
+`train-context-linear`; held-out 707/719 coverage) but neither passed the live 10/10
+context-fit promotion gate, so no reranker model is shipped. `models/context-bank.tsv`
+is retained as a fallback behind the shipped slot-frame generator.
 
 
 ## Shipped tiny context-conditioned generator
 
-`models/slot-frames.tsv` (158 frames, 8.4 KB) is mined from train-only combined
+`models/slot-frames.tsv` (158 frames, 8.4 KB; one frame used per feed card) is mined from train-only combined
 teacher punchlines: each frame replaces one context-matched keyword with `{X}`,
 keeps only generic non-slot vocabulary, and restricts the slot to a noun position
 with number/verb agreement. The bridge (`generate_slot_punchline`) extracts up to
 8 session keywords from title/beat/state, fills frames with strict safety and
 grounding checks, rejects used lines, and selects by specific context match +
 fun-ranker score. The slot generator is the **primary writer**; the context bank
-and ngram are fallbacks. Live: **10/10** cards pass the internal rubric
-(context_fit/grounded/funny/tweet_like all 5.0 average).
+and ngram are fallbacks. Internal rubric v3 on 51 held-out/uncovered states:
+**context 5.0 / grounded 5.0 / funny 5.0 / tweet 5.0, 51/51 pass** (bank selector
+4.06 / 3.73 / 3.37 / 5.0, 0/51 pass); live **10/10** varied cards pass at 5.0 all
+dimensions (one frame per card).

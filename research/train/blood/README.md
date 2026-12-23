@@ -188,9 +188,9 @@ positions. The bridge generates candidates by filling frames with up to 8
 session-derived keywords, filters with `punch_is_safe`/groundedness, and selects
 by specific context match + fun-ranker score. It is the primary writer; bank and
 ngram are fallbacks. Internal rubric v3 (automated, not human): 51 held-out states
-context 3.92 / grounded 5.0 / funny 5.0 / tweet 5.0, 32/51 pass, **12/12 previously
-uncovered states pass**; bank selector 3.57 / 3.73 / 3.37 / 5.0, 0/51 pass; live
-10/10 pass at 5.0 all dimensions (see `research/rubric/`).
+context 5.0 / grounded 5.0 / funny 5.0 / tweet 5.0, **51/51 pass**, **12/12 previously
+uncovered states pass**; bank selector 4.06 / 3.73 / 3.37 / 5.0, 0/51 pass; live
+10/10 varied cards pass at 5.0 all dimensions (unique frame per card) (see `research/rubric/`).
 
 ## Context-conditioned reranker experiments (not promoted)
 

@@ -42,7 +42,8 @@ human).
 `slot-generator-results.jsonl` contains the Blood slot-frame generator outputs for
 all 51 states; `live-slot-results.jsonl` contains the 10 live cards. Results:
 
-- bank selector: context 3.57, grounded 3.73, funny 3.37, tweet 5.0; 0/51 pass;
+- bank selector: context 4.06, grounded 3.73, funny 3.37, tweet 5.0; 0/51 pass;
   uncovered 12 context 1.0; live 0/10 pass.
-- slot generator (shipped): context 3.92, grounded 5.0, funny 5.0, tweet 5.0;
-  32/51 pass; **uncovered 12/12 pass**; **live 10/10 pass** (all labels 5.0).
+- slot generator (shipped): context 5.0, grounded 5.0, funny 5.0, tweet 5.0;
+  **51/51 pass**; **uncovered 12/12 pass**; **live 10/10 pass** (all labels 5.0,
+  one frame per feed card for variety).

@@ -132,6 +132,7 @@ fn run_slot_batch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError
     let raw: str = std.sys.Fs.read_text(args[4]) ?? ""
     match ranker {
         .Some(pr) => {
+            let used_frames: Vec<str> = Vec.with_capacity(0u64)
             let used: Vec<str> = Vec.with_capacity(0u64)
             for line in raw.lines() {
                 let p1: u64 = line.find("\t") ?? line.len()
@@ -146,7 +147,7 @@ fn run_slot_batch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError
                 if p3 >= rest2.len() { continue }
                 let beat: str = rest2[0u64..p3].clone()
                 let state: str = rest2[p3 + 1u64..rest2.len()].clone()
-                match generate_slot_punchline(frames, title, beat, state, label, vocab_ids, generic, pr, used) {
+                match generate_slot_punchline(frames, title, beat, state, label, vocab_ids, generic, pr, used_frames, used) {
                     .Some(pair) => print_line(pair.0)?,
                     .None => print_line("")?,
                 }

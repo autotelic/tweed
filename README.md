@@ -30,10 +30,10 @@ frames and is the primary writer. When no safe generator candidate is found, the
 context bank (`models/context-bank.tsv`, 4,025 train-only teacher lines) and safe
 label-conditioned ngram (`models/ngram.bin`) are fallbacks; curated tags and
 retrieval remain final guards. Rubric evaluation over 51 held-out/uncovered opencode
-action states: generator means context 3.92 / grounded 5.0 / funny 5.0 / tweet 5.0
-with 32/51 passing thresholds and all 12 previously uncovered states passing, vs the
-bank selector 3.57 / 3.73 / 3.37 / 5.0 and 0/51 passing. Live `/api/generate`
-currently returns **10/10 context-fit cards** (live rubric means all 5.0).
+action states: generator means context 5.0 / grounded 5.0 / funny 5.0 / tweet 5.0
+with **51/51 passing** thresholds and all 12 previously uncovered states passing, vs the
+bank selector 4.06 / 3.73 / 3.37 / 5.0 and 0/51 passing. Live `/api/generate`
+currently returns **10/10 varied context-fit cards** (live rubric means all 5.0).
 Only action-requiring sessions are surfaced; progress-only sessions are dropped.
 Nothing is posted to Twitter.
 

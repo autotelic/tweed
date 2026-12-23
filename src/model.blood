@@ -1343,8 +1343,9 @@ pub fn generate_slot_punchline(
     vocab_ids: std.Map<str, u16>,
     generic: std.Set<str>,
     ranker: PunchRankModel,
+    used_frames: [str],
     used: [str],
-) -> Option<(str, f32)> {
+) -> Option<(str, f32, str)> {
     let haystack: str = "${title} ${beat} ${state}"
     let hay_tokens: Vec<str> = overlap_tokens(haystack)
     let kws: Vec<str> = slot_keywords(title, beat, state, vocab_ids)
@@ -1355,9 +1356,11 @@ pub fn generate_slot_punchline(
         tries.push(kws[ki].clone())
     }
     let best_line: str = ""
+    let best_pat: str = ""
     let best_score: f32 = -999.0f32
     for entry in frames {
         let pat: str = entry.1
+        if slot_str_contains(used_frames, pat.clone()) { continue }
         for ti in 0..tries.len() {
             let kw: str = tries[ti]
             match slot_fill(pat, kw) {
@@ -1377,7 +1380,8 @@ pub fn generate_slot_punchline(
                     let sc: f32 = cf * 10.0f32 + fun * 2.0f32 - diff.to_f32() / 200.0f32 + label_bonus + kw_spec
                     if sc > best_score {
                         best_score = sc
-                        best_line = line
+                        best_line = line.clone()
+                        best_pat = pat.clone()
                     }
                 },
                 .None => (),
@@ -1385,5 +1389,5 @@ pub fn generate_slot_punchline(
         }
     }
     if best_line.len() == 0u64 { return .None }
-    .Some((best_line, best_score))
+    .Some((best_line, best_score, best_pat))
 }
