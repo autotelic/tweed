@@ -467,3 +467,52 @@ pub fn handoff_line(session: Session, fallback: str) -> str {
         action
     }
 }
+
+/// Plain-language sardonic tags harvested from the fun handoffs, keyed by
+/// handoff kind. The ranker chooses among beat+tag candidates.
+pub fn sardonic_tags(kind: HandoffKind) -> [str; 5] {
+    match kind {
+        .Question => [
+            "reply before it becomes a trilogy.",
+            "it needs an answer, not a witness.",
+            "your call; I am just the voice in the log.",
+            "a human answer would move this along.",
+            "reply while the context is still warm.",
+        ],
+        .Approval => [
+            "approve it, or it becomes a trilogy.",
+            "your call before the suites unionize.",
+            "go? I reviewed it with the voice in my head.",
+            "approve it; the alternative is another status update.",
+            "this one has a face.",
+        ],
+        .Blocked => [
+            "somebody unblock this before it becomes folklore.",
+            "this one needs a human with credentials and patience.",
+            "the remaining one has a face.",
+            "blocked on you, which is at least a clear owner.",
+            "handing this off; I have done enough narrating.",
+        ],
+        .Failure => [
+            "this needs a fix, or at least a witness.",
+            "the remaining one has a face.",
+            "nothing local is guilty; the logs are a confession.",
+            "somebody fix this before it becomes a tradition.",
+            "handing this off, not me.",
+        ],
+        .Finished => [
+            "review and merge before the suites unionize.",
+            "nothing needed; it's the only thing I upgraded.",
+            "good to go; the tests have adjusted and are not taking questions.",
+            "that's a wrap; the old wall of text is dead.",
+            "nothing needed; a low bar, and also the entire compliment.",
+        ],
+        .Progress => [
+            "nothing needed; every agent is the main character of exactly one conversation.",
+            "still running; the machine has stopped pretending it has a queue.",
+            "nothing needed; the context is warm and the branch is calm.",
+            "parked for now; no action needed.",
+            "running; check it before pixels become my whole personality.",
+        ],
+    }
+}

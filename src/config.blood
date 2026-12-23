@@ -21,6 +21,8 @@ pub struct TweedConfig {
     rankerModel: str = "models/ranker.bin",
     sessionModel: str = "models/session-gru.bin",
     sessionVocab: str = "models/session-vocab.txt",
+    punchlineModel: str = "models/punchline-gru.bin",
+    punchlineVocab: str = "models/punchline-vocab.txt",
     rankerThreshold: f32 = 0.0001f32,
 }
 

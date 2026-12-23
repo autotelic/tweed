@@ -740,6 +740,45 @@ fn run_gen_negatives(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoEr
     print_line("wrote ${count} generated hard negatives -> ${args[4]}")?
 }
 
+fn run_prep_punchlines_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
+    if args.len() < 3u64 {
+        print_line("prep-punchlines needs <punchline-pairs.jsonl> <out-dir>")?
+        return ()
+    }
+    run_prep_punchlines(args[1], args[2])?
+}
+
+fn run_sample_punch(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    if args.len() < 4u64 {
+        print_line("sample-punch needs <model> <vocab> <prompt> [n] [max] [temp] [seed] [top_k]")?
+        return ()
+    }
+    let cfg: GruConfig = gru_config_from_model(args[1])?
+    let params: Vec<f32> = load_gru(args[1])?
+    let vtext: str = std.sys.Fs.read_text(args[2])?
+    let vocab: Vec<str> = vtext.lines()
+    let ids: std.Map<str, u16> = vocab_index(vocab)
+    let prompt_tokens: Vec<u16> = Vec.with_capacity(96u64)
+    for tok in tokenize_line(args[3]) {
+        prompt_tokens.push(ids.lookup_str(tok.clone()) ?? 0u16)
+    }
+    prompt_tokens.push(SEP_ID)
+    let n: u64 = if args.len() > 4u64 { parse_u64(args[4], 5u64) } else { 5u64 }
+    let max_new: u64 = if args.len() > 5u64 { parse_u64(args[5], 60u64) } else { 60u64 }
+    let temp: f32 = if args.len() > 6u64 { parse_f32(args[6], 0.75f32) } else { 0.75f32 }
+    let seed: u64 = if args.len() > 7u64 { parse_u64(args[7], 2u64) } else { 2u64 }
+    let top_k: u64 = if args.len() > 8u64 { parse_u64(args[8], 40u64) } else { 40u64 }
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    for _ in 0..n {
+        let toks: Vec<u16> = gru_generate_tokens(cfg, params, prompt_tokens, max_new, temp, top_k, mut rng)
+        let text: Vec<u8> = decode_tokens(toks, vocab)
+        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len() + 1u64)
+        out.push_bytes(text)
+        out.push_byte(10u8)
+        std.sys.Stdio.write_out(std.bytes.Bytes.into_vec(move out))?
+    }
+}
+
 fn run_prep_sessions_judged_cli(args: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError } {
     if args.len() < 3u64 {
         print_line("prep-sessions-judged needs <handoff-judged.jsonl> <out-dir>")?
@@ -1161,6 +1200,8 @@ fn run() -> () needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         }        },
         "prep-sessions" => run_prep_sessions_cli(args)?,
         "prep-sessions-judged" => run_prep_sessions_judged_cli(args)?,
+        "prep-punchlines" => run_prep_punchlines_cli(args)?,
+        "sample-punch" => run_sample_punch(args)?,
         "train-session" => run_train_session(args)?,
         "sample-session" => run_sample_session(args)?,
         "train-ranker" => run_train_ranker(args)?,

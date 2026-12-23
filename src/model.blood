@@ -560,3 +560,49 @@ pub fn generate_session_posts(
     }
     out
 }
+
+pub fn generate_plain_posts(
+    m: GruModel,
+    vocab: [str],
+    prompt: str,
+    n: u64,
+    max_new: u64,
+    temp: f32,
+    top_k: u64,
+    seed: u64,
+) -> Vec<str> {
+    let ids: std.Map<str, u16> = std.Map.new()
+    for id in M_WORD_START..vocab.len() {
+        ids.insert_str_view(vocab[id].clone(), id.to_u16())
+    }
+    let prompt_tokens: Vec<u16> = Vec.with_capacity(128u64)
+    for tok in tokenize_model(m_lower(prompt)) {
+        prompt_tokens.push(m_get_id(ids, tok.clone()))
+    }
+    prompt_tokens.push(M_SEP_ID)
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let out: Vec<str> = Vec.with_capacity(n)
+    let H: u64 = m.hidden
+    let V: u64 = m.vocab
+    for _ in 0..n {
+        let hstate: Vec<f32> = m_zeros(H)
+        let z: Vec<f32> = m_zeros(H)
+        let r: Vec<f32> = m_zeros(H)
+        let nn: Vec<f32> = m_zeros(H)
+        let logits: Vec<f32> = m_zeros(V)
+        let probs: Vec<f32> = m_zeros(V)
+        for i in 0..prompt_tokens.len() {
+            m_gru_step(m, prompt_tokens[i], mut hstate, mut z, mut r, mut nn, mut logits, mut probs)
+        }
+        let post: Vec<u16> = Vec.with_capacity(max_new)
+        for _ in 0..max_new {
+            let next: u64 = m_sample(V, logits, temp, top_k, mut probs, mut rng)
+            let tok: u16 = next.to_u16()
+            if tok == M_EOL_ID { break }
+            post.push(tok)
+            m_gru_step(m, tok, mut hstate, mut z, mut r, mut nn, mut logits, mut probs)
+        }
+        out.push(decode_model_tokens(post, vocab))
+    }
+    out
+}

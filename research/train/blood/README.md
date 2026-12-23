@@ -66,6 +66,14 @@ cd research/train/blood
 LR, and EMA shadow weights. `sample-session` predicts each of the six control slots by
 comparing the on/off logits, then samples the post until `<eol>`.
 
+## Punchline experiment
+
+`prep-punchlines` builds `state + beat -> punchline` pairs from
+`research/corpus/punchline-pairs.jsonl`. A 6,000-step hidden-64 GRU reached valid loss
+~4.25 and sampled prompt/transcript fragments, so it is **not promoted** into `models/`.
+The optional `models/punchline-gru.bin` inference path exists in the bridge for a future
+checkpoint, but the shipped feed uses grounded beat + ranker-selected sardonic tags.
+
 ## Tiny distilled ranker + control head
 
 `train-ranker` learns from `research/corpus/handoff-judged.jsonl` (1,374 judge-labeled

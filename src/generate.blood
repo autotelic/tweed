@@ -99,6 +99,8 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
     let ranker_opt: Option<RankModel> = load_ranker(cfg.rankerModel)
     let gru_opt: Option<GruModel> = load_gru_model(cfg.sessionModel)
     let vocab: Vec<str> = if gru_opt is .Some(_) { load_vocab(cfg.sessionVocab) } else { Vec.with_capacity(0u64) }
+    let punch_opt: Option<GruModel> = load_gru_model(cfg.punchlineModel)
+    let pvocab: Vec<str> = if punch_opt is .Some(_) { load_vocab(cfg.punchlineVocab) } else { Vec.with_capacity(0u64) }
     if ranker_opt is .None {
         warnings.push("ranker model unavailable; deterministic writer only")
     }
@@ -106,6 +108,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         warnings.push("session GRU unavailable; deterministic writer only")
     }
     let items: Vec<FeedItem> = Vec.with_capacity(sessions.len())
+    let used_tags: Vec<str> = Vec.with_capacity(16u64)
     for i in 0..sessions.len() {
         let session: Session = sessions[i]
         let project: str = basename_of(session.directory)
@@ -115,6 +118,18 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
         let cands: Vec<str> = Vec.with_capacity(8u64)
         if !result.dropped && result.post.len() >= 20u64 {
             cands.push(result.post.clone())
+        }
+        if !result.dropped && result.beat.len() >= 12u64 {
+            let tags: [str; 5] = sardonic_tags(result.kind)
+            for tag in tags {
+                if used_tags.contains(tag.clone()) {
+                    continue
+                }
+                let c: str = "${result.beat} ${tag}"
+                if c.len() <= 240u64 && !cands.contains(c.clone()) {
+                    cands.push(c)
+                }
+            }
         }
         let line: str = handoff_line(session, result.beat)
         if line.len() >= 20u64 && !cands.contains(line.clone()) {
@@ -128,8 +143,35 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             .None => .None,
         }
         let best: str = if cands.len() > 0u64 { cands[0].clone() } else { fallback.clone() }
-        match (ranker_opt, gru_opt) {
-            (.Some(ranker), .Some(gru)) => {
+        match (ranker_opt, punch_opt, gru_opt) {
+            (.Some(ranker), .Some(punch), _) => {
+                let best_score: f32 = score_or_default(ranker, state, best.clone())
+                for ci in 1..cands.len() {
+                    let sc: f32 = rank_score(ranker, state, cands[ci])
+                    if sc > best_score {
+                        best_score = sc
+                        best = cands[ci].clone()
+                    }
+                }
+                let beat: str = if result.beat.len() > 0u64 { result.beat.clone() } else { clamp(session.lastText, 180u64) }
+                if beat.len() >= 8u64 {
+                    let seed: u64 = session.updatedAt % 100000u64 + i
+                    let prompt: str = "${state} ${beat}"
+                    let generated: Vec<str> = generate_plain_posts(punch, pvocab, prompt, 4u64, 40u64, 0.75f32, 40u64, seed)
+                    for p in generated {
+                        if p.len() < 12u64 {
+                            continue
+                        }
+                        let post: str = "${beat} ${p}"
+                        let sc: f32 = rank_score(ranker, state, post.clone())
+                        if sc >= cfg.rankerThreshold && sc > best_score {
+                            best_score = sc
+                            best = post
+                        }
+                    }
+                }
+            },
+            (.Some(ranker), .None, .Some(gru)) => {
                 let best_score: f32 = score_or_default(ranker, state, best.clone())
                 for ci in 1..cands.len() {
                     let sc: f32 = rank_score(ranker, state, cands[ci])
@@ -151,7 +193,7 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
                     }
                 }
             },
-            (.Some(ranker), .None) => {
+            (.Some(ranker), .None, .None) => {
                 let best_score: f32 = score_or_default(ranker, state, best.clone())
                 for ci in 1..cands.len() {
                     let sc: f32 = rank_score(ranker, state, cands[ci])
@@ -163,11 +205,20 @@ pub fn generate_feed(cfg: TweedConfig) -> Feed needs { std.sys.Host, std.sys.Pro
             },
             _ => (),
         }
+        if !result.dropped {
+            let tags: [str; 5] = sardonic_tags(result.kind)
+            for tag in tags {
+                if best.ends_with(tag) {
+                    used_tags.push(tag.clone())
+                }
+            }
+        }
         items.push(to_item_with_controls(session, best, controls_opt))
     }
-    let model_name: str = match (ranker_opt, gru_opt) {
-        (.Some(_), .Some(_)) => "voicepack+ranker+session-gru",
-        (.Some(_), .None) => "voicepack+ranker",
+    let model_name: str = match (ranker_opt, punch_opt, gru_opt) {
+        (.Some(_), .Some(_), _) => "voicepack+ranker+punchline-gru",
+        (.Some(_), .None, .Some(_)) => "voicepack+ranker+session-gru",
+        (.Some(_), .None, .None) => "voicepack+ranker",
         _ => "voicepack:4.6kb",
     }
     Feed {
