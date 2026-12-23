@@ -655,12 +655,38 @@ fn digits_supported(punch: str, haystack: str) -> bool {
     true
 }
 
+const BAD_TAIL_WORDS: [str; 58] = [
+    "a", "an", "the", "to", "of", "and", "or", "but", "is", "are", "was", "were",
+    "it", "this", "that", "with", "for", "in", "on", "at", "as", "by", "i", "you",
+    "we", "they", "me", "my", "your", "us", "our", "has", "have", "had", "be",
+    "been", "from", "into", "about", "not", "no", "so", "if", "then", "than",
+    "when", "while", "which", "what", "who", "does", "do", "did", "can", "just",
+    "very", "more", "still",
+]
+
 fn punch_is_safe(punch: str, haystack: str) -> bool {
     if punch.len() < 8u64 || punch.len() > 190u64 {
         return false
     }
-    if punch.contains("`") || punch.contains("http") || punch.contains("://") || punch.contains("|") || punch.contains("<") || punch.contains(">") || punch.contains("\n") {
+    if punch.contains("`") || punch.contains("http") || punch.contains("://") || punch.contains("|") || punch.contains("<") || punch.contains(">") || punch.contains("\n") || punch.contains(",,") || punch.contains(",.") || punch.contains("..") {
         return false
+    }
+    let toks: Vec<str> = tokenize_model(m_lower(punch))
+    let last: str = ""
+    for i in 0..toks.len() {
+        let t: str = toks[i]
+        let b0: u8 = if t.len() > 0u64 { t.byte(0u64) } else { 0u8 }
+        if (b0 >= 97u8 && b0 <= 122u8) || (b0 >= 48u8 && b0 <= 57u8) {
+            last = t.clone()
+        }
+    }
+    if last.len() == 0u64 {
+        return false
+    }
+    for bad in BAD_TAIL_WORDS {
+        if last == bad {
+            return false
+        }
     }
     digits_supported(punch, haystack)
 }
