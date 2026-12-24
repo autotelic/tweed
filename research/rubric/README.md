@@ -63,3 +63,11 @@ rubric:
 The internal automated rubric v3 currently reports 51/51 generator pass and 10/10
 live pass; those numbers are not a substitute for independent labels. Labels in
 the blind packet are intentionally empty and await a human/external judge.
+
+## microGPT-Blood adaptation (negative result, not promoted)
+
+`research/train/microgpt/` holds the adapted microGPT-Blood char transformer
+(`BLOCK_SIZE=96`, 7,360 params, prompt-conditioned masked continuation loss,
+10k steps in 1.5s). Rubric v3 on the 51 states: context 1.0, grounded 1.27,
+funny 1.47, tweet 4.53, **0/51 pass**; samples are character gibberish. Outputs
+are in `microgpt-results.jsonl`; the slot-frame generator stays shipped.
