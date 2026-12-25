@@ -71,3 +71,12 @@ the blind packet are intentionally empty and await a human/external judge.
 10k steps in 1.5s). Rubric v3 on the 51 states: context 1.0, grounded 1.27,
 funny 1.47, tweet 4.53, **0/51 pass**; samples are character gibberish. Outputs
 are in `microgpt-results.jsonl`; the slot-frame generator stays shipped.
+
+## microGPT-Blood word-level adaptation (negative result, not promoted)
+
+`research/train/microgpt-word/` adapts microGPT-Blood to 2048 word ids from
+`models/punch-vocab.txt` (1 layer, 4 heads, emb 16, block 96, ~80k params).
+20k steps on the 3,815 Tweed prompt/response sequences took 9.0s; on the 51
+promotion prompts only 21/51 samples were nonempty and outputs were blank,
+`.`-only, or truncated fragments (e.g. `the logs, or I keep.`). It is not
+promoted; the slot-frame generator remains shipped.

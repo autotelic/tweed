@@ -1,0 +1,6 @@
+Package {
+    name: "microgpt-word"
+    version: "0.1.0"
+    src: "src"
+    entry: "microgpt_word.main"
+}
